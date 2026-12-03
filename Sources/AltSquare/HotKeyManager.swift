@@ -27,12 +27,10 @@ final class HotKeyManager {
         installEventHandlerIfNeeded()
 
         let ctrlOpt = UInt32(controlKey | optionKey)
-        let cmdOpt = UInt32(cmdKey | optionKey)
 
         let bindings: [HotKeyBinding] = [
             HotKeyBinding(action: .leftHalf, keyCode: UInt32(kVK_LeftArrow), modifiers: ctrlOpt),
             HotKeyBinding(action: .rightHalf, keyCode: UInt32(kVK_RightArrow), modifiers: ctrlOpt),
-            HotKeyBinding(action: .fullscreen, keyCode: UInt32(kVK_Return), modifiers: cmdOpt),
         ]
 
         for (index, binding) in bindings.enumerated() {
@@ -55,7 +53,7 @@ final class HotKeyManager {
             }
         }
 
-        print("[altSquare] Registered \(actionsByID.count) hotkeys: Left Half (⌃⌥←), Right Half (⌃⌥→), Fullscreen (⌥⌘↩)")
+        print("[altSquare] Registered \(actionsByID.count) Carbon hotkeys: Left Half (⌃⌥←), Right Half (⌃⌥→)")
         fflush(stdout)
     }
 

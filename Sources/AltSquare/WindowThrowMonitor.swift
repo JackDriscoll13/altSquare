@@ -1,5 +1,6 @@
 import AltSquareCore
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 
 /// Listens for `Ctrl + Opt + Left-Click & Drag` to grab and throw the window under the cursor:
@@ -41,6 +42,7 @@ final class WindowThrowMonitor {
             (1 << CGEventType.leftMouseDown.rawValue)
             | (1 << CGEventType.leftMouseDragged.rawValue)
             | (1 << CGEventType.leftMouseUp.rawValue)
+            | (1 << CGEventType.keyDown.rawValue)
 
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -48,8 +50,16 @@ final class WindowThrowMonitor {
             let monitor = Unmanaged<WindowThrowMonitor>.fromOpaque(userInfo).takeUnretainedValue()
             let flags = event.flags
             let location = event.location
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let shouldSwallow = MainActor.assumeIsolated {
-                monitor.handleEvent(type: type, flags: flags, location: location)
+                monitor.handleEvent(
+                    type: type,
+                    flags: flags,
+                    location: location,
+                    keyCode: keyCode,
+                    isAutorepeat: isAutorepeat
+                )
             }
             return shouldSwallow ? nil : Unmanaged.passUnretained(event)
         }
@@ -96,7 +106,13 @@ final class WindowThrowMonitor {
     // MARK: - Event Handling
 
     /// Returns `true` to swallow the event, `false` to pass it through unchanged.
-    private func handleEvent(type: CGEventType, flags: CGEventFlags, location: CGPoint) -> Bool {
+    private func handleEvent(
+        type: CGEventType,
+        flags: CGEventFlags,
+        location: CGPoint,
+        keyCode: Int64,
+        isAutorepeat: Bool
+    ) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
@@ -106,6 +122,17 @@ final class WindowThrowMonitor {
         }
 
         switch type {
+        case .keyDown:
+            if isFullscreenChord(keyCode: keyCode, flags: flags) {
+                if !isAutorepeat {
+                    print("[altSquare] Hotkey fired: Fullscreen (⌥⌘↩)")
+                    fflush(stdout)
+                    windowController.perform(.fullscreen)
+                }
+                return true
+            }
+            return false
+
         case .leftMouseDown:
             guard isThrowModifierHeld(flags) else {
                 return false
@@ -189,6 +216,15 @@ final class WindowThrowMonitor {
         default:
             return false
         }
+    }
+
+    private func isFullscreenChord(keyCode: Int64, flags: CGEventFlags) -> Bool {
+        guard keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter) else {
+            return false
+        }
+        let relevant: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift]
+        let expected: CGEventFlags = [.maskCommand, .maskAlternate]
+        return flags.intersection(relevant) == expected
     }
 
     private func isThrowModifierHeld(_ flags: CGEventFlags) -> Bool {
