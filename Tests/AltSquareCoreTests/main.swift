@@ -87,6 +87,23 @@ run("Clamp keeps window inside visible bounds if app enforces larger minimum wid
     expectEqual(clamped.minY, visible.minY)
 }
 
+run("ThrowGesture classifies left, right, up, dead zone, and downward cancel in AX coordinates") {
+    let origin = CGPoint(x: 2000, y: -100)
+
+    // Inside dead zone -> nil
+    expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2015, y: -105)), nil, "dead zone")
+
+    // Left / Right drags
+    expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 1940, y: -90)), .leftHalf, "drag left")
+    expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2060, y: -110)), .rightHalf, "drag right")
+
+    // Up drag (negative Y in AX coords) -> fullscreen
+    expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2010, y: -160)), .fullscreen, "drag up")
+
+    // Down drag (positive Y in AX coords) -> cancel (nil)
+    expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2005, y: -40)), nil, "drag down cancels")
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)
