@@ -11,6 +11,8 @@ struct CapturedWindow {
 
 @MainActor
 final class AXWindowController {
+    private static let enhancedUIAttr = "AXEnhancedUserInterface"
+
     /// Performs a snap action on the currently focused window of the frontmost app.
     func perform(_ action: SnapAction) {
         guard Permissions.isAccessibilityGranted else {
@@ -57,7 +59,7 @@ final class AXWindowController {
             return nil
         }
 
-        // Ignore altSquare itself and system chrome like Dock / WindowServer.
+        // Ignore altSquare itself and system chrome like Dock / Control Center.
         if pid == ProcessInfo.processInfo.processIdentifier {
             return nil
         }
@@ -68,7 +70,7 @@ final class AXWindowController {
             return nil
         }
 
-        // Ignore Finder's desktop window or menu-bar/non-standard subroles.
+        // Ignore Finder's desktop window or system dialogs.
         let subrole = copyStringAttribute(windowElement, kAXSubroleAttribute)
         if subrole == "AXDesktop" || subrole == "AXSystemDialog" {
             return nil
@@ -85,6 +87,38 @@ final class AXWindowController {
             pid: pid,
             appName: runningApp?.localizedName ?? "Unknown App"
         )
+    }
+
+    /// Reads the current AX frame (top-left origin) of a captured window.
+    func frame(of captured: CapturedWindow) -> CGRect? {
+        readFrame(of: captured.window)
+    }
+
+    /// Moves a captured window's top-left AX origin directly (used for live dragging).
+    func move(_ captured: CapturedWindow, to origin: CGPoint) {
+        setPosition(origin, on: captured.window)
+    }
+
+    /// Raises and activates a captured window.
+    func raise(_ captured: CapturedWindow) {
+        AXUIElementPerformAction(captured.window, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: captured.pid)?.activate()
+    }
+
+    /// Temporarily disables `AXEnhancedUserInterface` if enabled on the app, returning `true` if it should be restored later.
+    func beginDirectManipulation(for captured: CapturedWindow) -> Bool {
+        let hadEnhancedUI = copyBoolAttribute(captured.appElement, Self.enhancedUIAttr) == true
+        if hadEnhancedUI {
+            AXUIElementSetAttributeValue(captured.appElement, Self.enhancedUIAttr as CFString, kCFBooleanFalse)
+        }
+        return hadEnhancedUI
+    }
+
+    /// Restores `AXEnhancedUserInterface` after direct manipulation finishes.
+    func endDirectManipulation(for captured: CapturedWindow, restoreEnhancedUI: Bool) {
+        if restoreEnhancedUI {
+            AXUIElementSetAttributeValue(captured.appElement, Self.enhancedUIAttr as CFString, kCFBooleanTrue)
+        }
     }
 
     /// Performs `action` on a specific `CapturedWindow`, optionally targeting a specific display and raising it.
@@ -121,8 +155,7 @@ final class AXWindowController {
         applyFrame(targetFrame, to: captured.window, in: captured.appElement, clampBounds: display.visibleFrame)
 
         if raiseAfterSnap {
-            AXUIElementPerformAction(captured.window, kAXRaiseAction as CFString)
-            NSRunningApplication(processIdentifier: captured.pid)?.activate()
+            raise(captured)
         }
     }
 
@@ -134,15 +167,14 @@ final class AXWindowController {
         in appElement: AXUIElement,
         clampBounds: CGRect
     ) {
-        let enhancedUIAttr = "AXEnhancedUserInterface"
-        let hadEnhancedUI = copyBoolAttribute(appElement, enhancedUIAttr) == true
+        let hadEnhancedUI = copyBoolAttribute(appElement, Self.enhancedUIAttr) == true
 
         if hadEnhancedUI {
-            AXUIElementSetAttributeValue(appElement, enhancedUIAttr as CFString, kCFBooleanFalse)
+            AXUIElementSetAttributeValue(appElement, Self.enhancedUIAttr as CFString, kCFBooleanFalse)
         }
         defer {
             if hadEnhancedUI {
-                AXUIElementSetAttributeValue(appElement, enhancedUIAttr as CFString, kCFBooleanTrue)
+                AXUIElementSetAttributeValue(appElement, Self.enhancedUIAttr as CFString, kCFBooleanTrue)
             }
         }
 

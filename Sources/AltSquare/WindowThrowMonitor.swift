@@ -2,15 +2,18 @@ import AltSquareCore
 import AppKit
 import CoreGraphics
 
-/// Listens for `Ctrl + Opt + Left-Click & Drag` to throw the window under the cursor
-/// into Left Half (drag left), Right Half (drag right), or Fullscreen (drag up).
+/// Listens for `Ctrl + Opt + Left-Click & Drag` to grab and throw the window under the cursor:
+/// - The window moves live with your cursor as you drag from anywhere inside it.
+/// - Dragging left / right / up previews and snaps into Left Half / Right Half / Fullscreen on release.
+/// - Dragging downward (or staying in the dead zone) hides the preview and leaves the window where you placed it.
 @MainActor
 final class WindowThrowMonitor {
     private struct ActiveThrow {
         let capturedWindow: CapturedWindow
-        let origin: CGPoint
-        let display: DisplayInfo
-        var selectedAction: SnapAction?
+        let cursorOrigin: CGPoint
+        let initialWindowOrigin: CGPoint
+        let restoreEnhancedUI: Bool
+        var targetDisplay: DisplayInfo
     }
 
     private let windowController: AXWindowController
@@ -109,16 +112,21 @@ final class WindowThrowMonitor {
             }
 
             guard let captured = windowController.window(at: location),
+                  let initialFrame = windowController.frame(of: captured),
                   let display = DisplayProvider.display(containing: location)
             else {
                 return false
             }
 
+            windowController.raise(captured)
+            let restoreEnhancedUI = windowController.beginDirectManipulation(for: captured)
+
             activeThrow = ActiveThrow(
                 capturedWindow: captured,
-                origin: location,
-                display: display,
-                selectedAction: nil
+                cursorOrigin: location,
+                initialWindowOrigin: initialFrame.origin,
+                restoreEnhancedUI: restoreEnhancedUI,
+                targetDisplay: display
             )
             // Swallow the click so the underlying app doesn't select text or click a button.
             return true
@@ -128,12 +136,22 @@ final class WindowThrowMonitor {
                 return false
             }
 
-            let action = ThrowGesture.action(from: throwState.origin, to: location)
-            throwState.selectedAction = action
-            activeThrow = throwState
+            // Move the window live with the cursor so it feels directly grabbed.
+            let dx = location.x - throwState.cursorOrigin.x
+            let dy = location.y - throwState.cursorOrigin.y
+            let liveOrigin = CGPoint(
+                x: throwState.initialWindowOrigin.x + dx,
+                y: throwState.initialWindowOrigin.y + dy
+            )
+            windowController.move(throwState.capturedWindow, to: liveOrigin)
 
-            if let action {
-                let targetFrame = SnapGeometry.targetFrame(for: action, in: throwState.display.visibleFrame)
+            if let hoveredDisplay = DisplayProvider.display(containing: location) {
+                throwState.targetDisplay = hoveredDisplay
+                activeThrow = throwState
+            }
+
+            if let action = ThrowGesture.action(from: throwState.cursorOrigin, to: location) {
+                let targetFrame = SnapGeometry.targetFrame(for: action, in: throwState.targetDisplay.visibleFrame)
                 previewOverlay.show(axFrame: targetFrame, action: action)
             } else {
                 previewOverlay.hide()
@@ -148,7 +166,8 @@ final class WindowThrowMonitor {
             activeThrow = nil
             previewOverlay.hide()
 
-            let finalAction = ThrowGesture.action(from: throwState.origin, to: location)
+            let finalDisplay = DisplayProvider.display(containing: location) ?? throwState.targetDisplay
+            let finalAction = ThrowGesture.action(from: throwState.cursorOrigin, to: location)
 
             if let finalAction {
                 print("[altSquare] Window Throw: \(throwState.capturedWindow.appName) -> \(finalAction.displayName)")
@@ -156,10 +175,15 @@ final class WindowThrowMonitor {
                 windowController.perform(
                     finalAction,
                     on: throwState.capturedWindow,
-                    targetDisplay: throwState.display,
+                    targetDisplay: finalDisplay,
                     raiseAfterSnap: true
                 )
             }
+
+            windowController.endDirectManipulation(
+                for: throwState.capturedWindow,
+                restoreEnhancedUI: throwState.restoreEnhancedUI
+            )
             return true
 
         default:
@@ -174,6 +198,12 @@ final class WindowThrowMonitor {
     }
 
     private func cancelActiveThrow() {
+        if let throwState = activeThrow {
+            windowController.endDirectManipulation(
+                for: throwState.capturedWindow,
+                restoreEnhancedUI: throwState.restoreEnhancedUI
+            )
+        }
         activeThrow = nil
         previewOverlay.hide()
     }
