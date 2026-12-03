@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_NAME="AltSquare"
+BUNDLE_ID="com.altsquare.app"
+BUILD_CONFIG="${1:-debug}"
+APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
+SIGN_IDENTITY="${ALT_SQUARE_SIGN_IDENTITY:--}"
+
+cd "${ROOT_DIR}"
+
+echo "Building ${APP_NAME} (${BUILD_CONFIG})..."
+if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
+    # shellcheck disable=SC2086
+    swift build -c "${BUILD_CONFIG}" ${SWIFT_BUILD_FLAGS}
+    # shellcheck disable=SC2086
+    BIN_PATH="$(swift build -c "${BUILD_CONFIG}" ${SWIFT_BUILD_FLAGS} --show-bin-path)/${APP_NAME}"
+else
+    swift build -c "${BUILD_CONFIG}"
+    BIN_PATH="$(swift build -c "${BUILD_CONFIG}" --show-bin-path)/${APP_NAME}"
+fi
+
+rm -rf "${APP_BUNDLE}"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
+
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+
+cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+echo "Signing ${APP_BUNDLE} with identity '${SIGN_IDENTITY}'..."
+codesign --force --sign "${SIGN_IDENTITY}" --identifier "${BUNDLE_ID}" "${APP_BUNDLE}"
+
+echo "Built: ${APP_BUNDLE}"
+echo "Run with: open \"${APP_BUNDLE}\""
+echo "Or run attached to terminal logs: \"${APP_BUNDLE}/Contents/MacOS/${APP_NAME}\""
