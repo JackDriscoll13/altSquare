@@ -29,6 +29,7 @@ To see console logs directly in your terminal while testing:
 | --- | --- |
 | Left Half | `Ctrl + Opt + ←` |
 | Right Half | `Ctrl + Opt + →` |
+| Fullscreen | `Cmd + Opt + Return` |
 
 *(Quit Rectangle while testing so both apps don't compete for the same shortcuts.)*
 

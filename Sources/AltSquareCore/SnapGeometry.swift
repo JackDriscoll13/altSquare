@@ -62,6 +62,8 @@ public enum SnapGeometry {
             return CGRect(x: x, y: y, width: leftW, height: h)
         case .rightHalf:
             return CGRect(x: x + leftW, y: y, width: rightW, height: h)
+        case .fullscreen:
+            return visibleFrame
         }
     }
 

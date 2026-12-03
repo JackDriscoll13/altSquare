@@ -74,6 +74,9 @@ run("Left and right halves tile flush with zero gap or overlap on negative-Y 27-
     expectEqual(left.height, visible.height)
     expectEqual(right.minY, -433)
     expectEqual(right.height, visible.height)
+
+    let full = SnapGeometry.targetFrame(for: .fullscreen, in: visible)
+    expectEqual(full, visible, "fullscreen fills visibleFrame")
 }
 
 run("Clamp keeps window inside visible bounds if app enforces larger minimum width") {
