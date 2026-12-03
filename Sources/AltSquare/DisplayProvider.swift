@@ -3,6 +3,13 @@ import AppKit
 
 @MainActor
 enum DisplayProvider {
+    /// Returns the primary display's full height in points (used for Cocoa ↔ AX Y-axis flips).
+    static func primaryScreenHeight() -> CGFloat {
+        let screens = NSScreen.screens
+        let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first
+        return primary?.frame.height ?? 0
+    }
+
     /// Returns all currently connected displays converted into AX (top-left origin, +Y down) coordinates.
     static func currentDisplays() -> [DisplayInfo] {
         let screens = NSScreen.screens
@@ -24,5 +31,17 @@ enum DisplayProvider {
             let axVisible = CoordinateConverter.cocoaToAX(screen.visibleFrame, primaryScreenHeight: primaryHeight)
             return DisplayInfo(id: screenID, frame: axFrame, visibleFrame: axVisible)
         }
+    }
+
+    /// Finds the display whose AX frame contains `axPoint` (falling back to nearest display).
+    static func display(containing axPoint: CGPoint) -> DisplayInfo? {
+        let displays = currentDisplays()
+        if let hit = displays.first(where: { $0.frame.contains(axPoint) }) {
+            return hit
+        }
+        return SnapGeometry.display(
+            containing: CGRect(origin: axPoint, size: CGSize(width: 1, height: 1)),
+            in: displays
+        )
     }
 }

@@ -2,6 +2,13 @@ import AltSquareCore
 import AppKit
 import ApplicationServices
 
+struct CapturedWindow {
+    let window: AXUIElement
+    let appElement: AXUIElement
+    let pid: pid_t
+    let appName: String
+}
+
 @MainActor
 final class AXWindowController {
     /// Performs a snap action on the currently focused window of the frontmost app.
@@ -21,32 +28,106 @@ final class AXWindowController {
             return
         }
 
-        // Skip native macOS fullscreen windows — moving/resizing them via AX is undefined.
-        if copyBoolAttribute(window, "AXFullScreen") == true {
+        let captured = CapturedWindow(
+            window: window,
+            appElement: appElement,
+            pid: app.processIdentifier,
+            appName: app.localizedName ?? "Unknown App"
+        )
+        perform(action, on: captured, targetDisplay: nil, raiseAfterSnap: false)
+    }
+
+    /// Finds the window underneath `axPoint` (in AX top-left coordinates), skipping altSquare itself and the Desktop/Dock.
+    func window(at axPoint: CGPoint) -> CapturedWindow? {
+        guard Permissions.isAccessibilityGranted else { return nil }
+
+        let systemWide = AXUIElementCreateSystemWide()
+        var hitRef: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(systemWide, Float(axPoint.x), Float(axPoint.y), &hitRef)
+        guard result == .success, let hitElement = hitRef else {
+            return nil
+        }
+
+        guard let windowElement = resolveWindowElement(from: hitElement) else {
+            return nil
+        }
+
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(windowElement, &pid) == .success, pid != 0 else {
+            return nil
+        }
+
+        // Ignore altSquare itself and system chrome like Dock / WindowServer.
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return nil
+        }
+
+        let runningApp = NSRunningApplication(processIdentifier: pid)
+        let bundleID = runningApp?.bundleIdentifier ?? ""
+        if bundleID == "com.apple.dock" || bundleID == "com.apple.controlcenter" || bundleID == "com.apple.notificationcenterui" {
+            return nil
+        }
+
+        // Ignore Finder's desktop window or menu-bar/non-standard subroles.
+        let subrole = copyStringAttribute(windowElement, kAXSubroleAttribute)
+        if subrole == "AXDesktop" || subrole == "AXSystemDialog" {
+            return nil
+        }
+
+        // Ignore native macOS fullscreen windows.
+        if copyBoolAttribute(windowElement, "AXFullScreen") == true {
+            return nil
+        }
+
+        return CapturedWindow(
+            window: windowElement,
+            appElement: AXUIElementCreateApplication(pid),
+            pid: pid,
+            appName: runningApp?.localizedName ?? "Unknown App"
+        )
+    }
+
+    /// Performs `action` on a specific `CapturedWindow`, optionally targeting a specific display and raising it.
+    func perform(
+        _ action: SnapAction,
+        on captured: CapturedWindow,
+        targetDisplay: DisplayInfo?,
+        raiseAfterSnap: Bool
+    ) {
+        guard Permissions.isAccessibilityGranted else { return }
+
+        if copyBoolAttribute(captured.window, "AXFullScreen") == true {
             return
         }
 
-        guard let currentFrame = readFrame(of: window) else {
-            print("[altSquare] Could not read AX frame for \(app.localizedName ?? "Unknown App").")
+        guard let currentFrame = readFrame(of: captured.window) else {
+            print("[altSquare] Could not read AX frame for \(captured.appName).")
             fflush(stdout)
             return
         }
 
-        let displays = DisplayProvider.currentDisplays()
-        guard let display = SnapGeometry.display(containing: currentFrame, in: displays) else {
-            return
+        let display: DisplayInfo
+        if let targetDisplay {
+            display = targetDisplay
+        } else {
+            let displays = DisplayProvider.currentDisplays()
+            guard let detected = SnapGeometry.display(containing: currentFrame, in: displays) else {
+                return
+            }
+            display = detected
         }
 
         let targetFrame = SnapGeometry.targetFrame(for: action, in: display.visibleFrame)
-        applyFrame(targetFrame, to: window, in: appElement, clampBounds: display.visibleFrame)
+        applyFrame(targetFrame, to: captured.window, in: captured.appElement, clampBounds: display.visibleFrame)
+
+        if raiseAfterSnap {
+            AXUIElementPerformAction(captured.window, kAXRaiseAction as CFString)
+            NSRunningApplication(processIdentifier: captured.pid)?.activate()
+        }
     }
 
     // MARK: - AX Quirk-Aware Frame Application
 
-    /// Applies `targetFrame` while working around common macOS Accessibility quirks:
-    /// 1. Temporarily disables `AXEnhancedUserInterface` (Electron/Chromium/Safari animation/clamping bugs).
-    /// 2. Uses a `size → position → size` write sequence for reliable resizing.
-    /// 3. Nudges origin back inside `clampBounds` if the app enforces a larger minimum width/height.
     private func applyFrame(
         _ targetFrame: CGRect,
         to window: AXUIElement,
@@ -85,6 +166,28 @@ final class AXWindowController {
     }
 
     // MARK: - AX Helpers
+
+    private func resolveWindowElement(from element: AXUIElement) -> AXUIElement? {
+        if copyStringAttribute(element, kAXRoleAttribute) == kAXWindowRole {
+            return element
+        }
+
+        if let directWindow = copyElementAttribute(element, kAXWindowAttribute) {
+            return directWindow
+        }
+
+        var current = element
+        for _ in 0..<32 {
+            guard let parent = copyElementAttribute(current, kAXParentAttribute) else {
+                return nil
+            }
+            if copyStringAttribute(parent, kAXRoleAttribute) == kAXWindowRole {
+                return parent
+            }
+            current = parent
+        }
+        return nil
+    }
 
     private func focusedWindow(of appElement: AXUIElement) -> AXUIElement? {
         if let focused = copyElementAttribute(appElement, kAXFocusedWindowAttribute) {
@@ -149,6 +252,14 @@ final class AXWindowController {
             return nil
         }
         return (ref as! AXUIElement)
+    }
+
+    private func copyStringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+            return nil
+        }
+        return value as? String
     }
 
     private func copyBoolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {

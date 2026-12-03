@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let windowController = AXWindowController()
     private var hotKeyManager: HotKeyManager!
+    private var windowThrowMonitor: WindowThrowMonitor!
+    private var permissionPollTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -29,6 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         hotKeyManager.registerDefaultBindings()
 
+        windowThrowMonitor = WindowThrowMonitor(windowController: windowController)
+        if !windowThrowMonitor.startIfNeeded() {
+            startPermissionPoll()
+        }
+
         if !Permissions.isAccessibilityGranted {
             Permissions.requestAccessibilityPrompt()
         }
@@ -38,11 +45,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        permissionPollTimer?.invalidate()
+        windowThrowMonitor?.stop()
         hotKeyManager?.unregisterAll()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        _ = windowThrowMonitor.startIfNeeded()
         rebuildMenu()
+    }
+
+    private func startPermissionPoll() {
+        permissionPollTimer?.invalidate()
+        permissionPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.windowThrowMonitor.startIfNeeded() {
+                    self.permissionPollTimer?.invalidate()
+                    self.permissionPollTimer = nil
+                }
+            }
+        }
     }
 
     private func rebuildMenu() {
@@ -55,6 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addActionItem("Request Accessibility Access…", action: #selector(requestAccessibility))
             addActionItem("Open Accessibility Settings", action: #selector(openAccessibilitySettings))
         }
+
+        let throwStatus = windowThrowMonitor.isRunning
+            ? "Window Throw: ⌃⌥ + Drag (Left / Right / Up)"
+            : "Window Throw: Waiting for Accessibility"
+        addInfoItem(throwStatus)
 
         menu.addItem(.separator())
 

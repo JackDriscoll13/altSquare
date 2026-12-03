@@ -23,15 +23,15 @@ To see console logs directly in your terminal while testing:
 ./build/AltSquare.app/Contents/MacOS/AltSquare
 ```
 
-## Keyboard Shortcuts (Current)
+## Keyboard Shortcuts & Window Throw (Current)
 
-| Action | Shortcut |
-| --- | --- |
-| Left Half | `Ctrl + Opt + ←` |
-| Right Half | `Ctrl + Opt + →` |
-| Fullscreen | `Cmd + Opt + Return` |
+| Action | Shortcut | Window Throw |
+| --- | --- | --- |
+| Left Half | `Ctrl + Opt + ←` | `Ctrl + Opt` + click & drag **left** on any window |
+| Right Half | `Ctrl + Opt + →` | `Ctrl + Opt` + click & drag **right** on any window |
+| Fullscreen | `Cmd + Opt + Return` | `Ctrl + Opt` + click & drag **up** on any window |
 
-*(Quit Rectangle while testing so both apps don't compete for the same shortcuts.)*
+*(Drag back to center or down before releasing to cancel a Window Throw. Quit Rectangle while testing so both apps don't compete for the same shortcuts.)*
 
 ## Keeping Accessibility Permissions Across Rebuilds
 
