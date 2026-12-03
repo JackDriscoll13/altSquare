@@ -9,7 +9,6 @@ struct HotKeyBinding {
 }
 
 /// Registers global snap keyboard shortcuts using Carbon `RegisterEventHotKey`.
-/// Carbon hotkeys have zero idle overhead when typing normally and cleanly consume matched chords.
 @MainActor
 final class HotKeyManager {
     private static let signature: OSType = 0x414C5453 // 'ALTS'
@@ -28,36 +27,10 @@ final class HotKeyManager {
         installEventHandlerIfNeeded()
 
         let ctrlOpt = UInt32(controlKey | optionKey)
-        let ctrlOptCmd = UInt32(controlKey | optionKey | cmdKey)
 
         let bindings: [HotKeyBinding] = [
-            // Halves
             HotKeyBinding(action: .leftHalf, keyCode: UInt32(kVK_LeftArrow), modifiers: ctrlOpt),
             HotKeyBinding(action: .rightHalf, keyCode: UInt32(kVK_RightArrow), modifiers: ctrlOpt),
-            HotKeyBinding(action: .topHalf, keyCode: UInt32(kVK_UpArrow), modifiers: ctrlOpt),
-            HotKeyBinding(action: .bottomHalf, keyCode: UInt32(kVK_DownArrow), modifiers: ctrlOpt),
-
-            // Quarters
-            HotKeyBinding(action: .topLeft, keyCode: UInt32(kVK_ANSI_U), modifiers: ctrlOpt),
-            HotKeyBinding(action: .topRight, keyCode: UInt32(kVK_ANSI_I), modifiers: ctrlOpt),
-            HotKeyBinding(action: .bottomLeft, keyCode: UInt32(kVK_ANSI_J), modifiers: ctrlOpt),
-            HotKeyBinding(action: .bottomRight, keyCode: UInt32(kVK_ANSI_K), modifiers: ctrlOpt),
-
-            // Thirds & Two-Thirds
-            HotKeyBinding(action: .firstThird, keyCode: UInt32(kVK_ANSI_D), modifiers: ctrlOpt),
-            HotKeyBinding(action: .centerThird, keyCode: UInt32(kVK_ANSI_F), modifiers: ctrlOpt),
-            HotKeyBinding(action: .lastThird, keyCode: UInt32(kVK_ANSI_G), modifiers: ctrlOpt),
-            HotKeyBinding(action: .firstTwoThirds, keyCode: UInt32(kVK_ANSI_E), modifiers: ctrlOpt),
-            HotKeyBinding(action: .lastTwoThirds, keyCode: UInt32(kVK_ANSI_T), modifiers: ctrlOpt),
-
-            // Maximize & Center
-            HotKeyBinding(action: .maximize, keyCode: UInt32(kVK_Return), modifiers: ctrlOpt),
-            HotKeyBinding(action: .center, keyCode: UInt32(kVK_ANSI_C), modifiers: ctrlOpt),
-
-            // Multi-display & Restore
-            HotKeyBinding(action: .nextDisplay, keyCode: UInt32(kVK_RightArrow), modifiers: ctrlOptCmd),
-            HotKeyBinding(action: .previousDisplay, keyCode: UInt32(kVK_LeftArrow), modifiers: ctrlOptCmd),
-            HotKeyBinding(action: .restore, keyCode: UInt32(kVK_Delete), modifiers: ctrlOpt),
         ]
 
         for (index, binding) in bindings.enumerated() {
@@ -79,6 +52,9 @@ final class HotKeyManager {
                 print("[altSquare] Failed to register hotkey for \(binding.action.displayName) (OSStatus \(status))")
             }
         }
+
+        print("[altSquare] Registered \(actionsByID.count) hotkeys: Left Half (⌃⌥←), Right Half (⌃⌥→)")
+        fflush(stdout)
     }
 
     func unregisterAll() {
@@ -123,7 +99,7 @@ final class HotKeyManager {
             return noErr
         }
 
-        InstallEventHandler(
+        let status = InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
             1,
@@ -131,10 +107,15 @@ final class HotKeyManager {
             userData,
             &eventHandlerRef
         )
+        if status != noErr {
+            print("[altSquare] Failed to install Carbon event handler (OSStatus \(status))")
+        }
     }
 
     private func handleHotKey(id: UInt32) {
         guard let action = actionsByID[id] else { return }
+        print("[altSquare] Hotkey fired: \(action.displayName)")
+        fflush(stdout)
         onAction(action)
     }
 }

@@ -23,16 +23,20 @@ To see console logs directly in your terminal while testing:
 ./build/AltSquare.app/Contents/MacOS/AltSquare
 ```
 
-## Keyboard Shortcuts (Step 2)
+## Keyboard Shortcuts (Current)
 
 | Action | Shortcut |
 | --- | --- |
-| Left / Right / Top / Bottom Half | `Ctrl + Opt + ← / → / ↑ / ↓` |
-| Maximize / Center | `Ctrl + Opt + Return` / `C` |
-| First / Center / Last Third | `Ctrl + Opt + D / F / G` |
-| First / Last Two Thirds | `Ctrl + Opt + E / T` |
-| Quarters (TL / TR / BL / BR) | `Ctrl + Opt + U / I / J / K` |
-| Previous / Next Display | `Ctrl + Opt + Cmd + ← / →` |
-| Restore Previous Size | `Ctrl + Opt + Delete` |
+| Left Half | `Ctrl + Opt + ←` |
+| Right Half | `Ctrl + Opt + →` |
 
 *(Quit Rectangle while testing so both apps don't compete for the same shortcuts.)*
+
+## Keeping Accessibility Permissions Across Rebuilds
+
+Ad-hoc signed builds (`codesign -s -`) change their binary hash on every rebuild, which makes macOS revoke Accessibility permission even when the toggle still looks enabled in System Settings.
+
+To stop macOS from resetting permissions on rebuild:
+1. Open **Keychain Access** → **Certificate Assistant** → **Create a Certificate…**
+2. Name it `AltSquare Dev`, Identity Type: **Self Signed Root**, Certificate Type: **Code Signing**.
+3. Re-run `./scripts/build-app.sh` — it automatically detects `"AltSquare Dev"` and signs with it.

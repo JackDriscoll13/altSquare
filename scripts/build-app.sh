@@ -6,7 +6,16 @@ APP_NAME="AltSquare"
 BUNDLE_ID="com.altsquare.app"
 BUILD_CONFIG="${1:-debug}"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
-SIGN_IDENTITY="${ALT_SQUARE_SIGN_IDENTITY:--}"
+
+# If a local self-signed cert named "AltSquare Dev" exists in Keychain, use it automatically
+# so macOS preserves Accessibility & Screen Recording permissions across rebuilds.
+if [[ -n "${ALT_SQUARE_SIGN_IDENTITY:-}" ]]; then
+    SIGN_IDENTITY="${ALT_SQUARE_SIGN_IDENTITY}"
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"AltSquare Dev"'; then
+    SIGN_IDENTITY="AltSquare Dev"
+else
+    SIGN_IDENTITY="-"
+fi
 
 cd "${ROOT_DIR}"
 

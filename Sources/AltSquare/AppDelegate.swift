@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image?.isTemplate = true
         }
 
+        menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
 
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         print("[altSquare] Running in menu bar. Accessibility granted: \(Permissions.isAccessibilityGranted)")
+        fflush(stdout)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -56,18 +58,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // Snap actions grouped cleanly with shortcut hints
-        addSnapSection([.leftHalf, .rightHalf, .topHalf, .bottomHalf, .maximize, .center])
-        menu.addItem(.separator())
-        addSnapSection([.firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds])
-        menu.addItem(.separator())
-        addSnapSection([.topLeft, .topRight, .bottomLeft, .bottomRight])
-        menu.addItem(.separator())
-        addSnapSection([.nextDisplay, .previousDisplay, .restore])
+        for snap in SnapAction.allCases {
+            let item = NSMenuItem(
+                title: "\(snap.displayName)  \(snap.shortcutHint)",
+                action: #selector(performSnapFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = snap.rawValue
+            item.target = self
+            item.isEnabled = granted
+            menu.addItem(item)
+        }
 
         menu.addItem(.separator())
 
-        // Front window probe (helpful for inspecting AX coordinates & debugging)
         let snapshot = AXWindowProbe.inspectFrontmostWindow()
         lastSnapshot = snapshot
 
@@ -95,21 +99,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         quitItem.target = self
         menu.addItem(quitItem)
-    }
-
-    private func addSnapSection(_ actions: [SnapAction]) {
-        for snap in actions {
-            let title = "\(snap.displayName)\t\(snap.shortcutHint)"
-            let item = NSMenuItem(
-                title: title,
-                action: #selector(performSnapFromMenu(_:)),
-                keyEquivalent: ""
-            )
-            item.representedObject = snap.rawValue
-            item.target = self
-            item.isEnabled = Permissions.isAccessibilityGranted
-            menu.addItem(item)
-        }
     }
 
     private func addInfoItem(_ title: String) {
