@@ -94,14 +94,14 @@ public enum ThrowModifierPreset: String, CaseIterable, Codable, Sendable, Hashab
 
 /// Selectable HUD layouts for the Opt+Tab window switcher.
 public enum SwitcherLayout: String, CaseIterable, Codable, Sendable, Hashable {
-    case verticalWithPreview
     case horizontalThumbnails
+    case verticalWithPreview
     case compactList
 
     public var displayName: String {
         switch self {
-        case .verticalWithPreview: "Vertical + Preview"
         case .horizontalThumbnails: "Horizontal Thumbnails"
+        case .verticalWithPreview: "Vertical + Preview"
         case .compactList: "Compact List"
         }
     }
@@ -153,7 +153,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
         throwModifier: ThrowModifierPreset,
-        switcherLayout: SwitcherLayout = .verticalWithPreview
+        switcherLayout: SwitcherLayout = .horizontalThumbnails
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
@@ -170,7 +170,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         snapShortcuts = try container.decode([SnapAction: KeyShortcut].self, forKey: .snapShortcuts)
         throwModifier = try container.decode(ThrowModifierPreset.self, forKey: .throwModifier)
-        switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .verticalWithPreview
+        switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
     }
 
     public static let defaults = ShortcutBindings(
@@ -180,7 +180,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             .fullscreen: KeyShortcut(keyCode: KeyShortcut.returnKeyCode, modifiers: [.command, .option]),
         ],
         throwModifier: .commandOption,
-        switcherLayout: .verticalWithPreview
+        switcherLayout: .horizontalThumbnails
     )
 
     public func shortcut(for action: SnapAction) -> KeyShortcut? {

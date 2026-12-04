@@ -181,16 +181,16 @@ run("MRUOrder puts on-screen windows in Z-order ahead of minimized/hidden window
 
 run("SwitcherLayout persists cleanly and SwitcherGridMetrics computes compact responsive grids") {
     var bindings = ShortcutBindings.defaults
-    expectEqual(bindings.switcherLayout, .verticalWithPreview)
-    bindings.switcherLayout = .horizontalThumbnails
+    expectEqual(bindings.switcherLayout, .horizontalThumbnails)
+    bindings.switcherLayout = .verticalWithPreview
     let data = try! JSONEncoder().encode(bindings)
     let decoded = try! JSONDecoder().decode(ShortcutBindings.self, from: data)
-    expectEqual(decoded.switcherLayout, .horizontalThumbnails)
+    expectEqual(decoded.switcherLayout, .verticalWithPreview)
 
     // Backward-compatible decoding when switcherLayout key is absent
     let legacyJSON = #"{"snapShortcuts":[],"throwModifier":"commandOption"}"#.data(using: .utf8)!
     let legacyDecoded = try! JSONDecoder().decode(ShortcutBindings.self, from: legacyJSON)
-    expectEqual(legacyDecoded.switcherLayout, .verticalWithPreview, "defaults when absent")
+    expectEqual(legacyDecoded.switcherLayout, .horizontalThumbnails, "defaults when absent")
 
     // Grid shrinks to item count when few windows are open
     let smallGrid = SwitcherGridMetrics.compute(

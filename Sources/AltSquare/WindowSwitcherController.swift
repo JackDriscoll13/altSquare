@@ -14,7 +14,7 @@ final class WindowSwitcherController {
 
     private var state = SwitcherState()
     private var entries: [LiveWindowEntry] = []
-    private var activeLayout: SwitcherLayout = .verticalWithPreview
+    private var activeLayout: SwitcherLayout = .horizontalThumbnails
     private var previewTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
 

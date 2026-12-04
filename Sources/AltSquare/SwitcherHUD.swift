@@ -272,7 +272,7 @@ final class SwitcherHUD {
     private var activeLayoutConstraints: [NSLayoutConstraint] = []
     private var itemViews: [SwitcherItemView] = []
     private var cardsByEntryID: [String: SwitcherThumbnailCardView] = [:]
-    private var currentLayout: SwitcherLayout = .verticalWithPreview
+    private var currentLayout: SwitcherLayout = .horizontalThumbnails
 
     private(set) var targetDisplay: DisplayInfo?
     var onSelectIndex: ((Int) -> Void)?
