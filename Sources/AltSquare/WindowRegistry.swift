@@ -83,9 +83,11 @@ final class WindowRegistry {
             let pid = app.processIdentifier
             let appName = app.localizedName ?? "Unknown App"
             let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, 0.10)
             let axWindows = copyWindows(of: appElement)
 
             for (index, window) in axWindows.enumerated() {
+                AXUIElementSetMessagingTimeout(window, 0.10)
                 guard shouldIncludeWindow(window) else { continue }
 
                 let title = copyStringAttribute(window, kAXTitleAttribute) ?? ""

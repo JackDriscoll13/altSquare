@@ -57,6 +57,7 @@ enum AXWindowProbe {
         }
 
         let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.15)
 
         var focusedWindowRef: CFTypeRef?
         let focusedResult = AXUIElementCopyAttributeValue(

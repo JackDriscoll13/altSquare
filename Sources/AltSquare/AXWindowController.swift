@@ -12,6 +12,8 @@ struct CapturedWindow {
 @MainActor
 final class AXWindowController {
     private static let enhancedUIAttr = "AXEnhancedUserInterface"
+    /// Strict timeout (seconds) on every AX IPC call so a hung app can never stall altSquare.
+    private static let axTimeoutSeconds: Float = 0.15
 
     /// Performs a snap action on the currently focused window of the frontmost app.
     func perform(_ action: SnapAction) {
@@ -23,6 +25,7 @@ final class AXWindowController {
 
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, Self.axTimeoutSeconds)
 
         guard let window = focusedWindow(of: appElement) else {
             print("[altSquare] No focused window for \(app.localizedName ?? "Unknown App").")
@@ -44,15 +47,18 @@ final class AXWindowController {
         guard Permissions.isAccessibilityGranted else { return nil }
 
         let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, Self.axTimeoutSeconds)
         var hitRef: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(systemWide, Float(axPoint.x), Float(axPoint.y), &hitRef)
         guard result == .success, let hitElement = hitRef else {
             return nil
         }
 
+        AXUIElementSetMessagingTimeout(hitElement, Self.axTimeoutSeconds)
         guard let windowElement = resolveWindowElement(from: hitElement) else {
             return nil
         }
+        AXUIElementSetMessagingTimeout(windowElement, Self.axTimeoutSeconds)
 
         var pid: pid_t = 0
         guard AXUIElementGetPid(windowElement, &pid) == .success, pid != 0 else {
@@ -81,9 +87,12 @@ final class AXWindowController {
             return nil
         }
 
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, Self.axTimeoutSeconds)
+
         return CapturedWindow(
             window: windowElement,
-            appElement: AXUIElementCreateApplication(pid),
+            appElement: appElement,
             pid: pid,
             appName: runningApp?.localizedName ?? "Unknown App"
         )

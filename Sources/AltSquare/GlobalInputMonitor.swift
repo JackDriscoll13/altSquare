@@ -4,6 +4,11 @@ import Carbon.HIToolbox
 import CoreGraphics
 
 /// Single `CGEventTap` handling customizable snap shortcuts, live-drag Window Throw, and Opt+Tab switching.
+///
+/// Safety invariant: the `CGEventTap` callback MUST return in microseconds without making any
+/// synchronous `AXUIElement` IPC or heavy AppKit calls, so WindowServer can never deadlock waiting
+/// on a busy/hung target app. All AX and UI work is dispatched asynchronously onto `DispatchQueue.main`
+/// in FIFO order.
 @MainActor
 final class GlobalInputMonitor {
     private struct ActiveThrow {
@@ -21,7 +26,18 @@ final class GlobalInputMonitor {
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+
+    // Fast in-memory flags read synchronously inside the CGEventTap callback.
+    private var isSwitcherActive = false
+    private var isThrowArmed = false
+
+    // Async throw state mutated only on dispatched main-queue blocks.
     private var activeThrow: ActiveThrow?
+    private var pendingDragLocation: CGPoint?
+    private var isDragUpdateScheduled = false
+
+    // Circuit-breaker: if macOS repeatedly disables our tap for timeout, stop re-enabling it.
+    private var recentTimeoutDates: [Date] = []
 
     /// Set to `true` while the Shortcuts window is recording a new key combo so events pass through.
     var isRecordingShortcut = false
@@ -38,6 +54,10 @@ final class GlobalInputMonitor {
         self.windowController = windowController
         self.shortcutStore = shortcutStore
         self.switcherController = switcherController
+
+        self.switcherController.onVisibilityChanged = { [weak self] visible in
+            self?.isSwitcherActive = visible
+        }
     }
 
     /// Starts the `CGEventTap` if Accessibility is granted and the tap isn't already active.
@@ -92,13 +112,16 @@ final class GlobalInputMonitor {
 
         eventTap = tap
         runLoopSource = source
+        recentTimeoutDates.removeAll()
 
-        print("[altSquare] Global input monitor active (shortcuts, Window Throw, Opt+Tab switcher).")
+        print("[altSquare] Global input monitor active (non-blocking CGEventTap).")
         fflush(stdout)
         return true
     }
 
     func stop() {
+        isThrowArmed = false
+        isSwitcherActive = false
         cancelActiveThrow()
         switcherController.cancel()
 
@@ -113,7 +136,7 @@ final class GlobalInputMonitor {
         }
     }
 
-    // MARK: - Event Handling
+    // MARK: - Synchronous CGEventTap Handler (Microsecond-Fast, Zero IPC)
 
     /// Returns `true` to swallow the event, `false` to pass it through unchanged.
     private func handleEvent(
@@ -124,11 +147,7 @@ final class GlobalInputMonitor {
         isAutorepeat: Bool
     ) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-            cancelActiveThrow()
-            switcherController.cancel()
+            handleTapDisabled(type: type)
             return false
         }
 
@@ -136,9 +155,11 @@ final class GlobalInputMonitor {
 
         switch type {
         case .flagsChanged:
-            // When Option is released while the Opt+Tab switcher HUD is open, commit the chosen window.
-            if switcherController.isVisible && !modifiers.contains(.option) {
-                switcherController.commitCurrent()
+            if isSwitcherActive && !modifiers.contains(.option) {
+                isSwitcherActive = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.switcherController.commitCurrent()
+                }
             }
             return false
 
@@ -147,15 +168,37 @@ final class GlobalInputMonitor {
             guard keyCode >= 0, keyCode <= Int64(UInt16.max) else { return false }
             let code = UInt16(keyCode)
 
-            // 1. Handle active switcher HUD navigation first.
-            if switcherController.isVisible {
+            // Escape always cancels any active throw or switcher state as an emergency escape hatch.
+            if code == UInt16(kVK_Escape) {
+                if isSwitcherActive {
+                    isSwitcherActive = false
+                    DispatchQueue.main.async { [weak self] in
+                        self?.switcherController.cancel()
+                    }
+                    return true
+                }
+                if isThrowArmed {
+                    isThrowArmed = false
+                    DispatchQueue.main.async { [weak self] in
+                        self?.cancelActiveThrow()
+                    }
+                    return true
+                }
+            }
+
+            // 1. Active switcher HUD navigation.
+            if isSwitcherActive {
                 return handleSwitcherKeyDown(keyCode: code, modifiers: modifiers)
             }
 
-            // 2. Open switcher on Opt+Tab / Opt+Shift+Tab (ignoring autorepeat on initial open).
+            // 2. Open switcher on Opt+Tab / Opt+Shift+Tab.
             if code == UInt16(kVK_Tab) && (modifiers == [.option] || modifiers == [.option, .shift]) {
                 if !isAutorepeat {
-                    switcherController.handleTab(backwards: modifiers.contains(.shift))
+                    isSwitcherActive = true
+                    let backwards = modifiers.contains(.shift)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.switcherController.handleTab(backwards: backwards)
+                    }
                 }
                 return true
             }
@@ -163,91 +206,69 @@ final class GlobalInputMonitor {
             // 3. Snap shortcuts.
             if let action = shortcutStore.bindings.action(matching: code, modifiers: modifiers) {
                 if !isAutorepeat {
-                    print("[altSquare] Hotkey fired: \(action.displayName)")
-                    fflush(stdout)
-                    windowController.perform(action)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.windowController.perform(action)
+                    }
                 }
                 return true
             }
             return false
 
         case .leftMouseDown:
-            guard !isRecordingShortcut, !switcherController.isVisible else { return false }
+            // Safety recovery: if a previous throw somehow missed mouseUp, reset immediately so clicks never lock.
+            if isThrowArmed {
+                isThrowArmed = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.cancelActiveThrow()
+                }
+            }
+
+            // Clicking outside the visible switcher HUD dismisses it and passes the click straight through.
+            if isSwitcherActive {
+                if !switcherController.contains(axPoint: location) {
+                    isSwitcherActive = false
+                    DispatchQueue.main.async { [weak self] in
+                        self?.switcherController.cancel()
+                    }
+                }
+                return false
+            }
+
+            guard !isRecordingShortcut else { return false }
             guard modifiers == shortcutStore.bindings.throwModifier.modifiers else {
                 return false
             }
 
-            guard let captured = windowController.window(at: location),
-                  let initialFrame = windowController.frame(of: captured),
-                  let display = DisplayProvider.display(containing: location)
-            else {
+            // Never intercept menu-bar or Dock clicks on any display.
+            if let display = DisplayProvider.display(containing: location),
+               !display.visibleFrame.contains(location) {
                 return false
             }
 
-            windowController.raise(captured)
-            let restoreEnhancedUI = windowController.beginDirectManipulation(for: captured)
-
-            activeThrow = ActiveThrow(
-                capturedWindow: captured,
-                cursorOrigin: location,
-                initialWindowOrigin: initialFrame.origin,
-                restoreEnhancedUI: restoreEnhancedUI,
-                targetDisplay: display
-            )
+            isThrowArmed = true
+            DispatchQueue.main.async { [weak self] in
+                self?.beginThrowAsync(at: location)
+            }
             return true
 
         case .leftMouseDragged:
-            guard var throwState = activeThrow else {
-                return false
-            }
-
-            let dx = location.x - throwState.cursorOrigin.x
-            let dy = location.y - throwState.cursorOrigin.y
-            let liveOrigin = CGPoint(
-                x: throwState.initialWindowOrigin.x + dx,
-                y: throwState.initialWindowOrigin.y + dy
-            )
-            windowController.move(throwState.capturedWindow, to: liveOrigin)
-
-            if let hoveredDisplay = DisplayProvider.display(containing: location) {
-                throwState.targetDisplay = hoveredDisplay
-                activeThrow = throwState
-            }
-
-            if let action = ThrowGesture.action(from: throwState.cursorOrigin, to: location) {
-                let targetFrame = SnapGeometry.targetFrame(for: action, in: throwState.targetDisplay.visibleFrame)
-                previewOverlay.show(axFrame: targetFrame, action: action)
-            } else {
-                previewOverlay.hide()
+            guard isThrowArmed else { return false }
+            pendingDragLocation = location
+            if !isDragUpdateScheduled {
+                isDragUpdateScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.processCoalescedDrag()
+                }
             }
             return true
 
         case .leftMouseUp:
-            guard let throwState = activeThrow else {
-                return false
+            guard isThrowArmed else { return false }
+            isThrowArmed = false
+            pendingDragLocation = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.endThrowAsync(at: location)
             }
-
-            activeThrow = nil
-            previewOverlay.hide()
-
-            let finalDisplay = DisplayProvider.display(containing: location) ?? throwState.targetDisplay
-            let finalAction = ThrowGesture.action(from: throwState.cursorOrigin, to: location)
-
-            if let finalAction {
-                print("[altSquare] Window Throw: \(throwState.capturedWindow.appName) -> \(finalAction.displayName)")
-                fflush(stdout)
-                windowController.perform(
-                    finalAction,
-                    on: throwState.capturedWindow,
-                    targetDisplay: finalDisplay,
-                    raiseAfterSnap: true
-                )
-            }
-
-            windowController.endDirectManipulation(
-                for: throwState.capturedWindow,
-                restoreEnhancedUI: throwState.restoreEnhancedUI
-            )
             return true
 
         default:
@@ -258,35 +279,170 @@ final class GlobalInputMonitor {
     private func handleSwitcherKeyDown(keyCode: UInt16, modifiers: ModifierFlags) -> Bool {
         switch Int(keyCode) {
         case kVK_Tab:
-            switcherController.handleTab(backwards: modifiers.contains(.shift))
+            let backwards = modifiers.contains(.shift)
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.handleTab(backwards: backwards)
+            }
             return true
         case kVK_DownArrow:
-            switcherController.stepForward()
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.stepForward()
+            }
             return true
         case kVK_UpArrow:
-            switcherController.stepBackward()
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.stepBackward()
+            }
             return true
         case kVK_LeftArrow:
-            switcherController.commitCurrent(snappingTo: .leftHalf)
+            isSwitcherActive = false
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.commitCurrent(snappingTo: .leftHalf)
+            }
             return true
         case kVK_RightArrow:
-            switcherController.commitCurrent(snappingTo: .rightHalf)
+            isSwitcherActive = false
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.commitCurrent(snappingTo: .rightHalf)
+            }
             return true
         case kVK_ANSI_F:
-            switcherController.commitCurrent(snappingTo: .fullscreen)
+            isSwitcherActive = false
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.commitCurrent(snappingTo: .fullscreen)
+            }
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            switcherController.commitCurrent()
-            return true
-        case kVK_Escape:
-            switcherController.cancel()
+            isSwitcherActive = false
+            DispatchQueue.main.async { [weak self] in
+                self?.switcherController.commitCurrent()
+            }
             return true
         default:
             return false
         }
     }
 
+    // MARK: - Tap Timeout Circuit-Breaker
+
+    private func handleTapDisabled(type: CGEventType) {
+        isThrowArmed = false
+        isSwitcherActive = false
+        DispatchQueue.main.async { [weak self] in
+            self?.cancelActiveThrow()
+            self?.switcherController.cancel()
+        }
+
+        if type == .tapDisabledByTimeout {
+            let now = Date()
+            recentTimeoutDates = recentTimeoutDates.filter { now.timeIntervalSince($0) < 5.0 }
+            recentTimeoutDates.append(now)
+
+            if recentTimeoutDates.count >= 3 {
+                print("[altSquare] CGEventTap timed out repeatedly — disabling tap to keep macOS responsive.")
+                fflush(stdout)
+                stop()
+                return
+            }
+        }
+
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+    }
+
+    // MARK: - Async Window Throw Execution (Off the CGEventTap Path)
+
+    private func beginThrowAsync(at location: CGPoint) {
+        // If mouse was already released before this async block ran, do nothing.
+        guard isThrowArmed else { return }
+
+        guard let captured = windowController.window(at: location),
+              let initialFrame = windowController.frame(of: captured),
+              let display = DisplayProvider.display(containing: location)
+        else {
+            isThrowArmed = false
+            return
+        }
+
+        windowController.raise(captured)
+        let restoreEnhancedUI = windowController.beginDirectManipulation(for: captured)
+
+        activeThrow = ActiveThrow(
+            capturedWindow: captured,
+            cursorOrigin: location,
+            initialWindowOrigin: initialFrame.origin,
+            restoreEnhancedUI: restoreEnhancedUI,
+            targetDisplay: display
+        )
+    }
+
+    private func processCoalescedDrag() {
+        isDragUpdateScheduled = false
+        guard isThrowArmed,
+              var throwState = activeThrow,
+              let location = pendingDragLocation
+        else {
+            return
+        }
+
+        // Extra safety: if the left mouse button is no longer physically down, end the throw cleanly.
+        if (NSEvent.pressedMouseButtons & 1) == 0 {
+            isThrowArmed = false
+            endThrowAsync(at: location)
+            return
+        }
+
+        let dx = location.x - throwState.cursorOrigin.x
+        let dy = location.y - throwState.cursorOrigin.y
+        let liveOrigin = CGPoint(
+            x: throwState.initialWindowOrigin.x + dx,
+            y: throwState.initialWindowOrigin.y + dy
+        )
+        windowController.move(throwState.capturedWindow, to: liveOrigin)
+
+        if let hoveredDisplay = DisplayProvider.display(containing: location) {
+            throwState.targetDisplay = hoveredDisplay
+            activeThrow = throwState
+        }
+
+        if let action = ThrowGesture.action(from: throwState.cursorOrigin, to: location) {
+            let targetFrame = SnapGeometry.targetFrame(for: action, in: throwState.targetDisplay.visibleFrame)
+            previewOverlay.show(axFrame: targetFrame, action: action)
+        } else {
+            previewOverlay.hide()
+        }
+    }
+
+    private func endThrowAsync(at location: CGPoint) {
+        guard let throwState = activeThrow else {
+            previewOverlay.hide()
+            return
+        }
+
+        activeThrow = nil
+        previewOverlay.hide()
+
+        let finalDisplay = DisplayProvider.display(containing: location) ?? throwState.targetDisplay
+        let finalAction = ThrowGesture.action(from: throwState.cursorOrigin, to: location)
+
+        if let finalAction {
+            windowController.perform(
+                finalAction,
+                on: throwState.capturedWindow,
+                targetDisplay: finalDisplay,
+                raiseAfterSnap: true
+            )
+        }
+
+        windowController.endDirectManipulation(
+            for: throwState.capturedWindow,
+            restoreEnhancedUI: throwState.restoreEnhancedUI
+        )
+    }
+
     private func cancelActiveThrow() {
+        pendingDragLocation = nil
         if let throwState = activeThrow {
             windowController.endDirectManipulation(
                 for: throwState.capturedWindow,

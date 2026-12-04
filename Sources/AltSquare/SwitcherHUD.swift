@@ -405,6 +405,14 @@ final class SwitcherHUD {
         panel.orderOut(nil)
     }
 
+    /// Returns `true` if `axPoint` (top-left AX coordinates) lies inside the visible HUD panel.
+    func contains(axPoint: CGPoint) -> Bool {
+        guard panel.isVisible else { return false }
+        let primaryHeight = DisplayProvider.primaryScreenHeight()
+        let hudAXFrame = CoordinateConverter.cocoaToAX(panel.frame, primaryScreenHeight: primaryHeight)
+        return hudAXFrame.contains(axPoint)
+    }
+
     // MARK: - Helpers
 
     private func rebuildRows(entries: [LiveWindowEntry], selectedIndex: Int) {

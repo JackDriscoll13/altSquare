@@ -20,6 +20,13 @@ final class WindowSwitcherController {
         state.isVisible
     }
 
+    /// Notifies `GlobalInputMonitor` whenever the HUD closes asynchronously (e.g. via mouse click or empty list).
+    var onVisibilityChanged: ((Bool) -> Void)?
+
+    func contains(axPoint: CGPoint) -> Bool {
+        hud.contains(axPoint: axPoint)
+    }
+
     init(registry: WindowRegistry, windowController: AXWindowController) {
         self.registry = registry
         self.windowController = windowController
@@ -32,12 +39,19 @@ final class WindowSwitcherController {
     func handleTab(backwards: Bool) {
         if !state.isVisible {
             let discovered = registry.listWindows()
-            guard !discovered.isEmpty else { return }
+            guard !discovered.isEmpty else {
+                onVisibilityChanged?(false)
+                return
+            }
 
             entries = discovered
             let items = discovered.map(\.item)
-            guard state.open(with: items, backwards: backwards) else { return }
+            guard state.open(with: items, backwards: backwards) else {
+                onVisibilityChanged?(false)
+                return
+            }
             hud.show(entries: entries, selectedIndex: state.selectedIndex)
+            onVisibilityChanged?(true)
             startPreviewSessionAndLoadCurrent()
         } else {
             if backwards {
@@ -74,6 +88,7 @@ final class WindowSwitcherController {
         let targetDisplay = hud.targetDisplay
         entries = []
         hud.hide()
+        onVisibilityChanged?(false)
 
         guard let chosen, let entry = snapshot.first(where: { $0.item.id == chosen.id }) else {
             return
@@ -123,11 +138,15 @@ final class WindowSwitcherController {
     }
 
     func cancel() {
-        guard state.isVisible else { return }
+        guard state.isVisible else {
+            onVisibilityChanged?(false)
+            return
+        }
         stopPreviewTasks()
         state.cancel()
         entries = []
         hud.hide()
+        onVisibilityChanged?(false)
     }
 
     // MARK: - Live Preview Capture
