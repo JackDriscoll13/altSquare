@@ -1,10 +1,13 @@
 import AltSquareCore
 import AppKit
+import ApplicationServices
 
-/// Coordinates window discovery, MRU selection state, and the floating switcher HUD.
+/// Coordinates window discovery, MRU selection state, the floating switcher HUD,
+/// and direct placement (Left Half / Right Half / Fullscreen) from the switcher.
 @MainActor
 final class WindowSwitcherController {
     private let registry: WindowRegistry
+    private let windowController: AXWindowController
     private let hud = SwitcherHUD()
 
     private var state = SwitcherState()
@@ -14,8 +17,9 @@ final class WindowSwitcherController {
         state.isVisible
     }
 
-    init(registry: WindowRegistry) {
+    init(registry: WindowRegistry, windowController: AXWindowController) {
         self.registry = registry
+        self.windowController = windowController
         self.hud.onSelectIndex = { [weak self] index in
             self?.commit(index: index)
         }
@@ -53,24 +57,60 @@ final class WindowSwitcherController {
         hud.updateSelection(selectedIndex: state.selectedIndex)
     }
 
-    func commitCurrent() {
+    /// Commits the highlighted window, focusing it and optionally snapping it onto the HUD's monitor.
+    func commitCurrent(snappingTo snapAction: SnapAction? = nil) {
         guard state.isVisible else { return }
         let chosen = state.commit()
         let snapshot = entries
+        let targetDisplay = hud.targetDisplay
         entries = []
         hud.hide()
 
-        if let chosen, let entry = snapshot.first(where: { $0.item.id == chosen.id }) {
+        guard let chosen, let entry = snapshot.first(where: { $0.item.id == chosen.id }) else {
+            return
+        }
+
+        if let snapAction {
+            print("[altSquare] Switcher -> \(entry.item.appName): \(entry.item.displayTitle) [\(snapAction.displayName)]")
+        } else {
             print("[altSquare] Switcher -> \(entry.item.appName): \(entry.item.displayTitle)")
-            fflush(stdout)
-            registry.focus(entry)
+        }
+        fflush(stdout)
+
+        registry.focus(entry)
+
+        if let snapAction {
+            let captured = CapturedWindow(
+                window: entry.axElement,
+                appElement: AXUIElementCreateApplication(entry.item.pid),
+                pid: entry.item.pid,
+                appName: entry.item.appName
+            )
+            let needsRestoreDelay = entry.item.isMinimized || entry.item.isHidden
+            if needsRestoreDelay {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    self?.windowController.perform(
+                        snapAction,
+                        on: captured,
+                        targetDisplay: targetDisplay,
+                        raiseAfterSnap: true
+                    )
+                }
+            } else {
+                windowController.perform(
+                    snapAction,
+                    on: captured,
+                    targetDisplay: targetDisplay,
+                    raiseAfterSnap: true
+                )
+            }
         }
     }
 
-    func commit(index: Int) {
+    func commit(index: Int, snappingTo snapAction: SnapAction? = nil) {
         guard state.isVisible else { return }
         state.select(index: index)
-        commitCurrent()
+        commitCurrent(snappingTo: snapAction)
     }
 
     func cancel() {

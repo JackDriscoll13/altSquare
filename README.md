@@ -29,7 +29,7 @@ All snap shortcuts and the Window Throw modifier can be customized via **Menu Ba
 
 | Action | Default Shortcut | Window Throw |
 | --- | --- | --- |
-| Window Switcher (MRU HUD) | `Opt + Tab` (`Opt + Shift + Tab` backwards, `Esc` cancel) | — |
+| Window Switcher (MRU HUD) | `Opt + Tab` (`←` Left Half, `→` Right Half, `F` Fullscreen, `Esc` cancel) | — |
 | Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** on any window |
 | Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** on any window |
 | Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** on any window |

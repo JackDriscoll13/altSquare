@@ -260,11 +260,20 @@ final class GlobalInputMonitor {
         case kVK_Tab:
             switcherController.handleTab(backwards: modifiers.contains(.shift))
             return true
-        case kVK_DownArrow, kVK_RightArrow:
+        case kVK_DownArrow:
             switcherController.stepForward()
             return true
-        case kVK_UpArrow, kVK_LeftArrow:
+        case kVK_UpArrow:
             switcherController.stepBackward()
+            return true
+        case kVK_LeftArrow:
+            switcherController.commitCurrent(snappingTo: .leftHalf)
+            return true
+        case kVK_RightArrow:
+            switcherController.commitCurrent(snappingTo: .rightHalf)
+            return true
+        case kVK_ANSI_F:
+            switcherController.commitCurrent(snappingTo: .fullscreen)
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
             switcherController.commitCurrent()

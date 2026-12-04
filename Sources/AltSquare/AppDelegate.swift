@@ -29,7 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        switcherController = WindowSwitcherController(registry: windowRegistry)
+        switcherController = WindowSwitcherController(
+            registry: windowRegistry,
+            windowController: windowController
+        )
         inputMonitor = GlobalInputMonitor(
             windowController: windowController,
             shortcutStore: shortcutStore,

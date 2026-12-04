@@ -102,14 +102,17 @@ final class SwitcherHUD {
     private let effectView: NSVisualEffectView
     private let scrollView: NSScrollView
     private let stackView: NSStackView
+    private let footerLabel: NSTextField
 
     private var rowViews: [SwitcherRowView] = []
+    private(set) var targetDisplay: DisplayInfo?
     var onSelectIndex: ((Int) -> Void)?
 
     private static let hudWidth: CGFloat = 520
     private static let rowHeight: CGFloat = 52
     private static let rowSpacing: CGFloat = 4
     private static let outerPadding: CGFloat = 12
+    private static let footerHeight: CGFloat = 24
     private static let maxVisibleRows: Int = 9
 
     init() {
@@ -155,12 +158,24 @@ final class SwitcherHUD {
         scrollView.documentView = documentView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
+        footerLabel = NSTextField(labelWithString: "← Left Half   ·   → Right Half   ·   F Fullscreen   ·   ⎋ Cancel")
+        footerLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        footerLabel.textColor = .secondaryLabelColor
+        footerLabel.alignment = .center
+        footerLabel.translatesAutoresizingMaskIntoConstraints = false
+
         effectView.addSubview(scrollView)
+        effectView.addSubview(footerLabel)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
             scrollView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
             scrollView.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
-            scrollView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor, constant: -Self.outerPadding),
+            scrollView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
+
+            footerLabel.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
+            footerLabel.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
+            footerLabel.bottomAnchor.constraint(equalTo: effectView.bottomAnchor, constant: -10),
+            footerLabel.heightAnchor.constraint(equalToConstant: 16),
 
             stackView.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
             stackView.trailingAnchor.constraint(equalTo: documentView.trailingAnchor),
@@ -180,9 +195,22 @@ final class SwitcherHUD {
             CGFloat(visibleRows) * Self.rowHeight
             + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
             + Self.outerPadding * 2
+            + Self.footerHeight
 
         let targetScreen = screenUnderMouse() ?? NSScreen.main ?? NSScreen.screens.first
         let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Remember the AX DisplayInfo for the screen hosting the HUD so place-from-switcher targets it directly.
+        if let targetScreen {
+            let primaryHeight = DisplayProvider.primaryScreenHeight()
+            let axCenter = CoordinateConverter.cocoaToAX(
+                CGRect(x: targetScreen.frame.midX, y: targetScreen.frame.midY, width: 1, height: 1),
+                primaryScreenHeight: primaryHeight
+            ).origin
+            targetDisplay = DisplayProvider.display(containing: axCenter)
+        } else {
+            targetDisplay = nil
+        }
 
         let hudRect = NSRect(
             x: visibleFrame.midX - Self.hudWidth / 2,
