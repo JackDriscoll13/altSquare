@@ -10,10 +10,28 @@ public enum WindowSlot: String, CaseIterable, Codable, Sendable, Hashable {
 
     public var shortBadge: String? {
         switch self {
-        case .leftHalf: "◧ Left"
-        case .rightHalf: "◨ Right"
-        case .fullscreen: "▢ Full"
+        case .leftHalf: "◧"
+        case .rightHalf: "◨"
+        case .fullscreen: "▢"
         case .floating: nil
+        }
+    }
+
+    public var symbolName: String? {
+        switch self {
+        case .leftHalf: "rectangle.lefthalf.filled"
+        case .rightHalf: "rectangle.righthalf.filled"
+        case .fullscreen: "rectangle.inset.filled"
+        case .floating: nil
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .leftHalf: "Left Half"
+        case .rightHalf: "Right Half"
+        case .fullscreen: "Fullscreen"
+        case .floating: "Floating"
         }
     }
 

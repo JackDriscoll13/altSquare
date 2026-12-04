@@ -80,8 +80,8 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
         rowStack.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
         rowStack.translatesAutoresizingMaskIntoConstraints = false
 
-        if let badgeText = entry.item.slotLocation?.slot.shortBadge {
-            let badge = makeSlotBadge(text: badgeText)
+        if let slot = entry.item.slotLocation?.slot, slot.isSnappedSlot {
+            let badge = makeSlotBadge(slot: slot)
             rowStack.addArrangedSubview(badge)
         }
 
@@ -243,8 +243,8 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
         headerStack.spacing = 6
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        if let badgeText = entry.item.slotLocation?.slot.shortBadge {
-            let badge = makeSlotBadge(text: badgeText)
+        if let slot = entry.item.slotLocation?.slot, slot.isSnappedSlot {
+            let badge = makeSlotBadge(slot: slot)
             headerStack.addArrangedSubview(badge)
         }
 
@@ -1098,32 +1098,27 @@ private final class HoverActionButton: NSView {
     }
 }
 
-/// Compact rounded pill badge showing a window's snapped slot (`◧ Left`, `◨ Right`, `▢ Full`).
+/// Compact icon-only badge showing a window's snapped slot (Left Half, Right Half, Fullscreen).
 @MainActor
-private func makeSlotBadge(text: String) -> NSView {
-    let container = NSView()
-    container.wantsLayer = true
-    container.layer?.cornerRadius = 5
-    container.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.11).cgColor
-    container.translatesAutoresizingMaskIntoConstraints = false
-    container.setContentHuggingPriority(.required, for: .horizontal)
-    container.setContentCompressionResistancePriority(.required, for: .horizontal)
+private func makeSlotBadge(slot: WindowSlot) -> NSView {
+    let iconView = NSImageView()
+    let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+    if let symbolName = slot.symbolName,
+       let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: slot.displayName)?
+        .withSymbolConfiguration(config) {
+        iconView.image = image
+    }
+    iconView.contentTintColor = .secondaryLabelColor
+    iconView.toolTip = slot.displayName
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+    iconView.setContentHuggingPriority(.required, for: .horizontal)
+    iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-    let label = NSTextField(labelWithString: text)
-    label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-    label.textColor = .secondaryLabelColor
-    label.translatesAutoresizingMaskIntoConstraints = false
-    label.setContentHuggingPriority(.required, for: .horizontal)
-    label.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-    container.addSubview(label)
     NSLayoutConstraint.activate([
-        label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 5),
-        label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -5),
-        label.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
-        label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
+        iconView.widthAnchor.constraint(equalToConstant: 15),
+        iconView.heightAnchor.constraint(equalToConstant: 13),
     ])
-    return container
+    return iconView
 }
 
 /// Top-down flipped document view so `NSScrollView` anchors rows at the top of the HUD.
