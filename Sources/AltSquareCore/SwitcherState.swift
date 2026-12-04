@@ -9,6 +9,7 @@ public struct SwitcherItem: Equatable, Sendable, Hashable {
     public let title: String
     public let isMinimized: Bool
     public let isHidden: Bool
+    public let slotLocation: WindowSlotLocation?
 
     public init(
         id: String,
@@ -17,7 +18,8 @@ public struct SwitcherItem: Equatable, Sendable, Hashable {
         appName: String,
         title: String,
         isMinimized: Bool,
-        isHidden: Bool
+        isHidden: Bool,
+        slotLocation: WindowSlotLocation? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -26,6 +28,7 @@ public struct SwitcherItem: Equatable, Sendable, Hashable {
         self.title = title
         self.isMinimized = isMinimized
         self.isHidden = isHidden
+        self.slotLocation = slotLocation
     }
 
     public var displayTitle: String {
@@ -77,6 +80,18 @@ public struct SwitcherState: Equatable, Sendable {
     public mutating func select(index: Int) {
         guard isVisible, items.indices.contains(index) else { return }
         selectedIndex = index
+    }
+
+    /// Replaces visible items in-place (e.g. when toggling slot filter inside an open HUD),
+    /// preserving selection on `preferredID` if still present.
+    public mutating func replaceItems(_ newItems: [SwitcherItem], preserving preferredID: String?) {
+        guard isVisible, !newItems.isEmpty else { return }
+        self.items = newItems
+        if let preferredID, let idx = newItems.firstIndex(where: { $0.id == preferredID }) {
+            self.selectedIndex = idx
+        } else {
+            self.selectedIndex = min(selectedIndex, newItems.count - 1)
+        }
     }
 
     /// Commits the current selection, resets state, and returns the chosen window.

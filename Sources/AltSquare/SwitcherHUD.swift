@@ -63,6 +63,11 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
         rowStack.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
         rowStack.translatesAutoresizingMaskIntoConstraints = false
 
+        if let badgeText = entry.item.slotLocation?.slot.shortBadge {
+            let badge = makeSlotBadge(text: badgeText)
+            rowStack.addArrangedSubview(badge)
+        }
+
         addSubview(rowStack)
         NSLayoutConstraint.activate([
             rowStack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -153,6 +158,11 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
         headerStack.alignment = .centerY
         headerStack.spacing = 6
         headerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if let badgeText = entry.item.slotLocation?.slot.shortBadge {
+            let badge = makeSlotBadge(text: badgeText)
+            headerStack.addArrangedSubview(badge)
+        }
 
         let thumbContainer = NSView()
         thumbContainer.wantsLayer = true
@@ -245,8 +255,11 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
 final class SwitcherHUD {
     private let panel: NSPanel
     private let effectView: NSVisualEffectView
+    private let headerLabel: NSTextField
     private let bodyContainer = NSView()
     private let footerLabel: NSTextField
+    private var bodyTopToEffectConstraint: NSLayoutConstraint!
+    private var bodyTopToHeaderConstraint: NSLayoutConstraint!
 
     // Shared vertical list scrollView (reused in Vertical + Preview and Compact List)
     private let listScrollView = NSScrollView()
@@ -322,19 +335,41 @@ final class SwitcherHUD {
 
         bodyContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        footerLabel = NSTextField(labelWithString: "← Left Half   ·   → Right Half   ·   F Fullscreen   ·   ⎋ Cancel")
+        headerLabel = NSTextField(labelWithString: "")
+        headerLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        headerLabel.textColor = .controlAccentColor
+        headerLabel.alignment = .left
+        headerLabel.isHidden = true
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        footerLabel = NSTextField(labelWithString: "← Left   ·   → Right   ·   F Full   ·   S Slot Stack   ·   ⎋ Cancel")
         footerLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         footerLabel.textColor = .secondaryLabelColor
         footerLabel.alignment = .center
         footerLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        effectView.addSubview(headerLabel)
         effectView.addSubview(bodyContainer)
         effectView.addSubview(footerLabel)
 
+        bodyTopToEffectConstraint = bodyContainer.topAnchor.constraint(
+            equalTo: effectView.topAnchor,
+            constant: Self.outerPadding
+        )
+        bodyTopToHeaderConstraint = bodyContainer.topAnchor.constraint(
+            equalTo: headerLabel.bottomAnchor,
+            constant: 8
+        )
+
         NSLayoutConstraint.activate([
+            headerLabel.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding + 2),
+            headerLabel.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
+            headerLabel.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding - 2),
+            headerLabel.heightAnchor.constraint(equalToConstant: 18),
+
             bodyContainer.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
             bodyContainer.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
-            bodyContainer.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
+            bodyTopToEffectConstraint,
             bodyContainer.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -10),
 
             footerLabel.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
@@ -350,8 +385,20 @@ final class SwitcherHUD {
         panel.contentView = effectView
     }
 
-    func show(entries: [LiveWindowEntry], selectedIndex: Int, layout: SwitcherLayout) {
+    func show(
+        entries: [LiveWindowEntry],
+        selectedIndex: Int,
+        layout: SwitcherLayout,
+        headerText: String? = nil
+    ) {
         currentLayout = layout
+
+        let hasHeader = (headerText != nil && !(headerText?.isEmpty ?? true))
+        headerLabel.stringValue = headerText ?? ""
+        headerLabel.isHidden = !hasHeader
+        bodyTopToEffectConstraint.isActive = !hasHeader
+        bodyTopToHeaderConstraint.isActive = hasHeader
+        let extraHeaderHeight: CGFloat = hasHeader ? 24 : 0
 
         let targetScreen = screenUnderMouse() ?? NSScreen.main ?? NSScreen.screens.first
         let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -378,6 +425,7 @@ final class SwitcherHUD {
                 + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
                 + Self.outerPadding * 2
                 + Self.footerHeight
+                + extraHeaderHeight
             let totalWidth = Self.outerPadding * 2 + Self.verticalListWidth + Self.paneGap * 2 + Self.dividerWidth + Self.previewPaneWidth
             hudSize = NSSize(
                 width: min(totalWidth, visibleFrame.width - 48),
@@ -394,6 +442,7 @@ final class SwitcherHUD {
                 + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
                 + Self.outerPadding * 2
                 + Self.footerHeight
+                + extraHeaderHeight
             hudSize = NSSize(
                 width: listWidth + Self.outerPadding * 2,
                 height: min(max(120, listHeight), visibleFrame.height - 80)
@@ -420,6 +469,7 @@ final class SwitcherHUD {
                 + CGFloat(max(0, metrics.visibleRows - 1)) * Self.cardSpacing
                 + Self.outerPadding * 2
                 + Self.footerHeight
+                + extraHeaderHeight
             hudSize = NSSize(
                 width: min(gridWidth, visibleFrame.width - 48),
                 height: min(gridHeight, visibleFrame.height - 80)
@@ -458,6 +508,9 @@ final class SwitcherHUD {
         previewTitleLabel.stringValue = entry.item.displayTitle
 
         var metaParts = [entry.item.appName]
+        if let badge = entry.item.slotLocation?.slot.shortBadge {
+            metaParts.append(badge)
+        }
         if let frame = entry.frame {
             metaParts.append("\(Int(frame.width))×\(Int(frame.height))")
         }
@@ -786,6 +839,34 @@ final class SwitcherHUD {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(mouse) }
     }
+}
+
+/// Compact rounded pill badge showing a window's snapped slot (`◧ Left`, `◨ Right`, `▢ Full`).
+@MainActor
+private func makeSlotBadge(text: String) -> NSView {
+    let container = NSView()
+    container.wantsLayer = true
+    container.layer?.cornerRadius = 5
+    container.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.11).cgColor
+    container.translatesAutoresizingMaskIntoConstraints = false
+    container.setContentHuggingPriority(.required, for: .horizontal)
+    container.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    let label = NSTextField(labelWithString: text)
+    label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+    label.textColor = .secondaryLabelColor
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.setContentHuggingPriority(.required, for: .horizontal)
+    label.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    container.addSubview(label)
+    NSLayoutConstraint.activate([
+        label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 5),
+        label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -5),
+        label.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+        label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
+    ])
+    return container
 }
 
 /// Top-down flipped document view so `NSScrollView` anchors rows at the top of the HUD.

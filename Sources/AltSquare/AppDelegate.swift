@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let throwMod = shortcutStore.bindings.throwModifier.shortLabel
         if inputMonitor.isRunning {
             addInfoItem("Window Switcher: ⌥⇥ (\(shortcutStore.bindings.switcherLayout.displayName))")
+            addInfoItem("Slot Stack Switcher: ⌥` (same half/full stack)")
             addInfoItem("Window Throw: \(throwMod) + Drag (Left / Right / Up)")
         } else {
             addInfoItem("Input Monitor: Waiting for Accessibility")

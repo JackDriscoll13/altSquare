@@ -2,8 +2,8 @@ import AltSquareCore
 import AppKit
 import ApplicationServices
 
-/// Coordinates window discovery, MRU selection state, live `ScreenCaptureKit` preview thumbnails,
-/// configurable HUD layouts, and direct placement (Left Half / Right Half / Fullscreen).
+/// Coordinates window discovery, MRU selection state, slot-aware stacking (`Opt + \`` and `S` toggle),
+/// live `ScreenCaptureKit` preview thumbnails, configurable HUD layouts, and direct placement.
 @MainActor
 final class WindowSwitcherController {
     private let registry: WindowRegistry
@@ -13,7 +13,9 @@ final class WindowSwitcherController {
     private let hud = SwitcherHUD()
 
     private var state = SwitcherState()
+    private var allEntries: [LiveWindowEntry] = []
     private var entries: [LiveWindowEntry] = []
+    private var activeSlotFilter: WindowSlotLocation?
     private var activeLayout: SwitcherLayout = .horizontalThumbnails
     private var previewTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
@@ -38,55 +40,70 @@ final class WindowSwitcherController {
         }
     }
 
-    /// Handles `Opt + Tab` (or `Opt + Shift + Tab`): opens HUD if closed, otherwise steps selection.
+    /// Handles `Opt + Tab` (or `Opt + Shift + Tab`): opens all-windows HUD if closed, otherwise steps selection.
     func handleTab(backwards: Bool) {
         if !state.isVisible {
-            let discovered = registry.listWindows()
-            guard !discovered.isEmpty else {
-                onHUDStateChanged?(false, nil)
-                return
-            }
+            openHUD(slotOnly: false, backwards: backwards)
+        } else {
+            step(backwards: backwards)
+        }
+    }
 
-            entries = discovered
-            let items = discovered.map(\.item)
-            guard state.open(with: items, backwards: backwards) else {
-                onHUDStateChanged?(false, nil)
-                return
-            }
+    /// Handles `Opt + \`` (or `Opt + Shift + \``): opens HUD filtered to the front window's snapped slot stack,
+    /// or steps selection if the HUD is already open.
+    func handleSlotTab(backwards: Bool) {
+        if !state.isVisible {
+            openHUD(slotOnly: true, backwards: backwards)
+        } else {
+            step(backwards: backwards)
+        }
+    }
 
-            activeLayout = shortcutStore.bindings.switcherLayout
-            hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout)
+    /// Toggles between showing all windows and filtering to only windows stacked in the highlighted window's slot.
+    func toggleSlotFilter() {
+        guard state.isVisible else { return }
+
+        let currentID = currentSelectedEntry()?.item.id
+
+        if activeSlotFilter != nil {
+            // Return to all windows while keeping focus on the currently highlighted window.
+            activeSlotFilter = nil
+            entries = allEntries
+            state.replaceItems(entries.map(\.item), preserving: currentID)
+            hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: nil)
             onHUDStateChanged?(true, hud.currentAXFrame)
             startThumbnailsForSession()
-        } else {
-            if backwards {
-                state.selectPrevious()
-            } else {
-                state.selectNext()
-            }
-            hud.updateSelection(selectedIndex: state.selectedIndex)
-            if activeLayout == .verticalWithPreview {
-                loadSidePreviewForCurrentSelection()
-            }
+            return
         }
+
+        // Filter to the currently highlighted window's snapped slot (falling back to frontmost window's slot).
+        let candidateLocation = currentSelectedEntry()?.item.slotLocation ?? allEntries.first?.item.slotLocation
+        guard let location = candidateLocation, location.slot.isSnappedSlot else {
+            return
+        }
+
+        let filteredItems = WindowSlotClassifier.windows(in: location, from: allEntries.map(\.item))
+        guard !filteredItems.isEmpty else { return }
+
+        let allowedIDs = Set(filteredItems.map(\.id))
+        let filteredEntries = allEntries.filter { allowedIDs.contains($0.item.id) }
+        guard !filteredEntries.isEmpty else { return }
+
+        activeSlotFilter = location
+        entries = filteredEntries
+        state.replaceItems(entries.map(\.item), preserving: currentID)
+        let header = "\(location.slot.stackTitle) · \(entries.count) window\(entries.count == 1 ? "" : "s") (S for all)"
+        hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: header)
+        onHUDStateChanged?(true, hud.currentAXFrame)
+        startThumbnailsForSession()
     }
 
     func stepForward() {
-        guard state.isVisible else { return }
-        state.selectNext()
-        hud.updateSelection(selectedIndex: state.selectedIndex)
-        if activeLayout == .verticalWithPreview {
-            loadSidePreviewForCurrentSelection()
-        }
+        step(backwards: false)
     }
 
     func stepBackward() {
-        guard state.isVisible else { return }
-        state.selectPrevious()
-        hud.updateSelection(selectedIndex: state.selectedIndex)
-        if activeLayout == .verticalWithPreview {
-            loadSidePreviewForCurrentSelection()
-        }
+        step(backwards: true)
     }
 
     /// Commits the highlighted window, focusing it and optionally snapping it onto the HUD's monitor.
@@ -97,7 +114,9 @@ final class WindowSwitcherController {
         let chosen = state.commit()
         let snapshot = entries
         let targetDisplay = hud.targetDisplay
+        allEntries = []
         entries = []
+        activeSlotFilter = nil
         hud.hide()
         onHUDStateChanged?(false, nil)
 
@@ -155,9 +174,67 @@ final class WindowSwitcherController {
         }
         stopPreviewTasks()
         state.cancel()
+        allEntries = []
         entries = []
+        activeSlotFilter = nil
         hud.hide()
         onHUDStateChanged?(false, nil)
+    }
+
+    // MARK: - Opening & Stepping
+
+    private func openHUD(slotOnly: Bool, backwards: Bool) {
+        let discovered = registry.listWindows()
+        guard !discovered.isEmpty else {
+            onHUDStateChanged?(false, nil)
+            return
+        }
+
+        allEntries = discovered
+        activeSlotFilter = nil
+        var headerText: String?
+
+        if slotOnly, let frontSlot = discovered.first?.item.slotLocation, frontSlot.slot.isSnappedSlot {
+            let matchingItems = WindowSlotClassifier.windows(in: frontSlot, from: discovered.map(\.item))
+            if matchingItems.count >= 2 {
+                let matchingIDs = Set(matchingItems.map(\.id))
+                entries = discovered.filter { matchingIDs.contains($0.item.id) }
+                activeSlotFilter = frontSlot
+                headerText = "\(frontSlot.slot.stackTitle) · \(entries.count) windows (S for all)"
+            } else {
+                entries = discovered
+                headerText = "Only 1 window in \(frontSlot.slot.stackTitle) — showing all"
+            }
+        } else if slotOnly {
+            entries = discovered
+            headerText = "Front window isn't in a snapped slot — showing all"
+        } else {
+            entries = discovered
+        }
+
+        let items = entries.map(\.item)
+        guard state.open(with: items, backwards: backwards) else {
+            onHUDStateChanged?(false, nil)
+            return
+        }
+
+        activeLayout = shortcutStore.bindings.switcherLayout
+        hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: headerText)
+        onHUDStateChanged?(true, hud.currentAXFrame)
+        startThumbnailsForSession()
+    }
+
+    private func step(backwards: Bool) {
+        guard state.isVisible else { return }
+        if backwards {
+            state.selectPrevious()
+        } else {
+            state.selectNext()
+        }
+        hud.updateSelection(selectedIndex: state.selectedIndex)
+        if activeLayout == .verticalWithPreview {
+            loadSidePreviewForCurrentSelection()
+        }
     }
 
     // MARK: - Live Preview Capture (Strictly Serial to Never Overload WindowServer)
@@ -255,7 +332,6 @@ final class WindowSwitcherController {
         }
         guard !targets.isEmpty else { return }
 
-        // Prioritize the currently selected window first, then remaining cards sequentially.
         let selectedID = currentSelectedEntry()?.item.id
         let orderedTargets = targets.sorted { lhs, rhs in
             if lhs.entryID == selectedID { return true }
@@ -267,7 +343,6 @@ final class WindowSwitcherController {
         previewTask = Task { [weak self] in
             guard let self else { return }
 
-            // Frame 1: populate all cached cards immediately.
             let cachedMap = await provider.cachedImages(for: orderedTargets.map(\.windowID))
             guard !Task.isCancelled, self.state.isVisible else { return }
             for target in orderedTargets {
@@ -276,8 +351,6 @@ final class WindowSwitcherController {
                 }
             }
 
-            // Refresh SCShareableContent once, then capture cards strictly one at a time
-            // so we never flood WindowServer / replayd with concurrent capture streams.
             await provider.beginSession()
             guard !Task.isCancelled, self.state.isVisible else { return }
 

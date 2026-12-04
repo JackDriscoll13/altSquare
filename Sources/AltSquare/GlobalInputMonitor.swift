@@ -6,6 +6,8 @@ import os
 
 private enum TapDispatchEvent: Sendable {
     case switcherOpenOrStep(backwards: Bool)
+    case switcherOpenSlotStack(backwards: Bool)
+    case switcherToggleSlotFilter
     case switcherStepForward
     case switcherStepBackward
     case switcherCommit(SnapAction?)
@@ -194,6 +196,10 @@ private final class EventTapWorker: @unchecked Sendable {
                     switch Int(code) {
                     case kVK_Tab:
                         return (true, .switcherOpenOrStep(backwards: modifiers.contains(.shift)))
+                    case kVK_ANSI_Grave:
+                        return (true, .switcherOpenSlotStack(backwards: modifiers.contains(.shift)))
+                    case kVK_ANSI_S:
+                        return (true, .switcherToggleSlotFilter)
                     case kVK_DownArrow:
                         return (true, .switcherStepForward)
                     case kVK_UpArrow:
@@ -223,6 +229,14 @@ private final class EventTapWorker: @unchecked Sendable {
                     if !isAutorepeat {
                         state.isSwitcherActive = true
                         return (true, .switcherOpenOrStep(backwards: modifiers.contains(.shift)))
+                    }
+                    return (true, nil)
+                }
+
+                if code == UInt16(kVK_ANSI_Grave) && (modifiers == [.option] || modifiers == [.option, .shift]) {
+                    if !isAutorepeat {
+                        state.isSwitcherActive = true
+                        return (true, .switcherOpenSlotStack(backwards: modifiers.contains(.shift)))
                     }
                     return (true, nil)
                 }
@@ -437,6 +451,12 @@ final class GlobalInputMonitor {
         switch event {
         case let .switcherOpenOrStep(backwards):
             switcherController.handleTab(backwards: backwards)
+
+        case let .switcherOpenSlotStack(backwards):
+            switcherController.handleSlotTab(backwards: backwards)
+
+        case .switcherToggleSlotFilter:
+            switcherController.toggleSlotFilter()
 
         case .switcherStepForward:
             switcherController.stepForward()

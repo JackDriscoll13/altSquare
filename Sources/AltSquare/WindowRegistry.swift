@@ -65,6 +65,7 @@ final class WindowRegistry {
         guard Permissions.isAccessibilityGranted else { return [] }
 
         let selfPID = ProcessInfo.processInfo.processIdentifier
+        let displays = DisplayProvider.currentDisplays()
         let onScreenWindows = fetchCGWindows(onScreenOnly: true)
         let allCGWindows = fetchCGWindows(onScreenOnly: false)
         var usedOnScreenIDs: Set<UInt32> = []
@@ -123,6 +124,10 @@ final class WindowRegistry {
                     stableID = "ax:\(pid):\(CFHash(window)):\(index)"
                 }
 
+                let slotLocation = (!isMinimized && !isHidden)
+                    ? WindowSlotClassifier.classify(frame: frame, in: displays)
+                    : nil
+
                 let item = SwitcherItem(
                     id: stableID,
                     pid: pid,
@@ -130,7 +135,8 @@ final class WindowRegistry {
                     appName: appName,
                     title: title,
                     isMinimized: isMinimized,
-                    isHidden: isHidden
+                    isHidden: isHidden,
+                    slotLocation: slotLocation
                 )
 
                 let entry = LiveWindowEntry(

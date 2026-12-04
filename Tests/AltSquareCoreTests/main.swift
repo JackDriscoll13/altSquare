@@ -215,6 +215,60 @@ run("SwitcherLayout persists cleanly and SwitcherGridMetrics computes compact re
     expectEqual(largeGrid, SwitcherGridMetrics(columns: 5, totalRows: 4, visibleRows: 3))
 }
 
+run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display with Terminal tolerance") {
+    let displays = [laptopDisplay, monitor27]
+
+    let left27 = SnapGeometry.targetFrame(for: .leftHalf, in: monitor27.visibleFrame)
+    let right27 = SnapGeometry.targetFrame(for: .rightHalf, in: monitor27.visibleFrame)
+    let full27 = SnapGeometry.targetFrame(for: .fullscreen, in: monitor27.visibleFrame)
+    let leftLaptop = SnapGeometry.targetFrame(for: .leftHalf, in: laptopDisplay.visibleFrame)
+
+    // Exact snaps on negative-Y 27" monitor
+    expectEqual(
+        WindowSlotClassifier.classify(frame: left27, in: displays),
+        WindowSlotLocation(displayID: monitor27.id, slot: .leftHalf)
+    )
+    expectEqual(
+        WindowSlotClassifier.classify(frame: right27, in: displays),
+        WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf)
+    )
+    expectEqual(
+        WindowSlotClassifier.classify(frame: full27, in: displays),
+        WindowSlotLocation(displayID: monitor27.id, slot: .fullscreen)
+    )
+
+    // Terminal-style window slightly shorter than visibleFrame height still matches Right Half
+    let terminalRight = CGRect(x: right27.minX, y: right27.minY, width: right27.width, height: right27.height - 18)
+    expectEqual(
+        WindowSlotClassifier.classify(frame: terminalRight, in: displays),
+        WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf),
+        "character-cell height tolerance"
+    )
+
+    // Floating centered window
+    let floating = CGRect(x: 1900, y: -200, width: 900, height: 700)
+    expectEqual(
+        WindowSlotClassifier.classify(frame: floating, in: displays),
+        WindowSlotLocation(displayID: monitor27.id, slot: .floating)
+    )
+
+    // Filtering isolates per-display slots (Left Half on laptop != Left Half on 27")
+    let slotLeft27 = WindowSlotLocation(displayID: monitor27.id, slot: .leftHalf)
+    let slotRight27 = WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf)
+    let slotLeftLaptop = WindowSlotClassifier.classify(frame: leftLaptop, in: displays)!
+
+    let items = [
+        SwitcherItem(id: "editor", pid: 1, windowID: 1, appName: "Editor", title: "Code", isMinimized: false, isHidden: false, slotLocation: slotLeft27),
+        SwitcherItem(id: "chrome", pid: 2, windowID: 2, appName: "Chrome", title: "Docs", isMinimized: false, isHidden: false, slotLocation: slotRight27),
+        SwitcherItem(id: "term", pid: 3, windowID: 3, appName: "Terminal", title: "zsh", isMinimized: false, isHidden: false, slotLocation: slotRight27),
+        SwitcherItem(id: "slack", pid: 4, windowID: 4, appName: "Slack", title: "Chat", isMinimized: true, isHidden: false, slotLocation: slotRight27),
+        SwitcherItem(id: "notes", pid: 5, windowID: 5, appName: "Notes", title: "Laptop", isMinimized: false, isHidden: false, slotLocation: slotLeftLaptop),
+    ]
+
+    let rightStack = WindowSlotClassifier.windows(in: slotRight27, from: items)
+    expectEqual(rightStack.map(\.id), ["chrome", "term"], "excludes minimized & other slots/displays")
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)
