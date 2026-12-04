@@ -38,6 +38,15 @@ final class WindowSwitcherController {
         self.hud.onSelectIndex = { [weak self] index in
             self?.commit(index: index)
         }
+        self.hud.onHoverIndex = { [weak self] index in
+            self?.hover(index: index)
+        }
+        self.hud.onCloseIndex = { [weak self] index in
+            self?.closeWindow(at: index)
+        }
+        self.hud.onToggleMinimizeIndex = { [weak self] index in
+            self?.toggleMinimizeWindow(at: index)
+        }
     }
 
     /// Handles `Opt + Tab` (or `Opt + Shift + Tab`): opens all-windows HUD if closed, otherwise steps selection.
@@ -165,6 +174,92 @@ final class WindowSwitcherController {
         guard state.isVisible else { return }
         state.select(index: index)
         commitCurrent(snappingTo: snapAction)
+    }
+
+    func hover(index: Int) {
+        guard state.isVisible, entries.indices.contains(index), state.selectedIndex != index else {
+            return
+        }
+        state.select(index: index)
+        hud.updateSelection(selectedIndex: state.selectedIndex, fromKeyboard: false)
+        if activeLayout == .verticalWithPreview {
+            loadSidePreviewForCurrentSelection()
+        }
+    }
+
+    func closeWindow(at index: Int) {
+        guard state.isVisible, entries.indices.contains(index) else { return }
+        let target = entries[index]
+        guard registry.close(target) else { return }
+
+        allEntries.removeAll { $0.item.id == target.item.id }
+        entries.remove(at: index)
+
+        if !state.remove(id: target.item.id) {
+            stopPreviewTasks()
+            allEntries = []
+            entries = []
+            activeSlotFilter = nil
+            hud.hide()
+            onHUDStateChanged?(false, nil)
+            return
+        }
+
+        let header = activeSlotFilter.map {
+            "\($0.slot.stackTitle) · \(entries.count) window\(entries.count == 1 ? "" : "s") (S for all)"
+        }
+        hud.show(
+            entries: entries,
+            selectedIndex: state.selectedIndex,
+            layout: activeLayout,
+            headerText: header,
+            resetHoverGate: false
+        )
+        onHUDStateChanged?(true, hud.currentAXFrame)
+        startThumbnailsForSession()
+    }
+
+    func toggleMinimizeWindow(at index: Int) {
+        guard state.isVisible, entries.indices.contains(index) else { return }
+        let target = entries[index]
+        let nowMinimized = registry.toggleMinimize(target)
+
+        let updatedItem = SwitcherItem(
+            id: target.item.id,
+            pid: target.item.pid,
+            windowID: target.item.windowID,
+            appName: target.item.appName,
+            title: target.item.title,
+            isMinimized: nowMinimized,
+            isHidden: target.item.isHidden,
+            slotLocation: nowMinimized ? nil : target.item.slotLocation
+        )
+        let updatedEntry = LiveWindowEntry(
+            item: updatedItem,
+            axElement: target.axElement,
+            app: target.app,
+            icon: target.icon,
+            frame: target.frame
+        )
+
+        entries[index] = updatedEntry
+        if let allIdx = allEntries.firstIndex(where: { $0.item.id == target.item.id }) {
+            allEntries[allIdx] = updatedEntry
+        }
+
+        state.replaceItems(entries.map(\.item), preserving: currentSelectedEntry()?.item.id)
+        let header = activeSlotFilter.map {
+            "\($0.slot.stackTitle) · \(entries.count) window\(entries.count == 1 ? "" : "s") (S for all)"
+        }
+        hud.show(
+            entries: entries,
+            selectedIndex: state.selectedIndex,
+            layout: activeLayout,
+            headerText: header,
+            resetHoverGate: false
+        )
+        onHUDStateChanged?(true, hud.currentAXFrame)
+        startThumbnailsForSession()
     }
 
     func cancel() {

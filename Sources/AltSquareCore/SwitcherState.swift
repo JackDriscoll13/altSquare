@@ -1,4 +1,34 @@
+import CoreGraphics
 import Foundation
+
+/// Prevents accidental hover selection when the HUD opens directly underneath a resting mouse cursor.
+/// Hover stays disarmed until the cursor moves at least `threshold` points from `anchor`.
+public struct HoverActivationGate: Equatable, Sendable {
+    public private(set) var anchor: CGPoint
+    public let threshold: CGFloat
+    public private(set) var isArmed: Bool
+
+    public init(anchor: CGPoint = .zero, threshold: CGFloat = 6) {
+        self.anchor = anchor
+        self.threshold = threshold
+        self.isArmed = false
+    }
+
+    public mutating func reset(anchor: CGPoint) {
+        self.anchor = anchor
+        self.isArmed = false
+    }
+
+    /// Returns `true` once the cursor has moved past `threshold` from the anchor point.
+    public mutating func checkActivation(at current: CGPoint) -> Bool {
+        if isArmed { return true }
+        if hypot(current.x - anchor.x, current.y - anchor.y) >= threshold {
+            isArmed = true
+            return true
+        }
+        return false
+    }
+}
 
 /// Pure metadata for a single window shown in the switcher HUD.
 public struct SwitcherItem: Equatable, Sendable, Hashable {
@@ -92,6 +122,25 @@ public struct SwitcherState: Equatable, Sendable {
         } else {
             self.selectedIndex = min(selectedIndex, newItems.count - 1)
         }
+    }
+
+    /// Removes a window (e.g. after clicking Close in the HUD). Closes the switcher if no windows remain.
+    @discardableResult
+    public mutating func remove(id: String) -> Bool {
+        guard isVisible, let removedIndex = items.firstIndex(where: { $0.id == id }) else {
+            return isVisible
+        }
+        items.remove(at: removedIndex)
+        if items.isEmpty {
+            cancel()
+            return false
+        }
+        if selectedIndex >= items.count {
+            selectedIndex = items.count - 1
+        } else if removedIndex < selectedIndex {
+            selectedIndex -= 1
+        }
+        return true
     }
 
     /// Commits the current selection, resets state, and returns the chosen window.

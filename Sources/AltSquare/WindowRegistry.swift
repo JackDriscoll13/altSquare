@@ -180,6 +180,35 @@ final class WindowRegistry {
         recordWindowFocus(id: entry.item.id, pid: entry.item.pid)
     }
 
+    /// Presses the window's native AX close button without activating/focusing it.
+    @discardableResult
+    func close(_ entry: LiveWindowEntry) -> Bool {
+        AXUIElementSetMessagingTimeout(entry.axElement, 0.15)
+        var closeButtonRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(entry.axElement, kAXCloseButtonAttribute as CFString, &closeButtonRef) == .success,
+              let ref = closeButtonRef,
+              CFGetTypeID(ref) == AXUIElementGetTypeID()
+        else {
+            return false
+        }
+        let closeButton = ref as! AXUIElement
+        AXUIElementSetMessagingTimeout(closeButton, 0.15)
+        return AXUIElementPerformAction(closeButton, kAXPressAction as CFString) == .success
+    }
+
+    /// Toggles minimized state on the window without focusing it, returning the new minimized state.
+    func toggleMinimize(_ entry: LiveWindowEntry) -> Bool {
+        AXUIElementSetMessagingTimeout(entry.axElement, 0.15)
+        let currentlyMinimized = copyBoolAttribute(entry.axElement, kAXMinimizedAttribute) ?? entry.item.isMinimized
+        let nextMinimized = !currentlyMinimized
+        AXUIElementSetAttributeValue(
+            entry.axElement,
+            kAXMinimizedAttribute as CFString,
+            nextMinimized ? kCFBooleanTrue : kCFBooleanFalse
+        )
+        return nextMinimized
+    }
+
     // MARK: - Window Filtering & Matching
 
     private func shouldIncludeWindow(_ window: AXUIElement) -> Bool {

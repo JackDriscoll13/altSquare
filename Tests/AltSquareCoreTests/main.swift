@@ -269,6 +269,30 @@ run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display 
     expectEqual(rightStack.map(\.id), ["chrome", "term"], "excludes minimized & other slots/displays")
 }
 
+run("HoverActivationGate ignores resting cursor until movement threshold, and SwitcherState.remove keeps selection valid") {
+    var gate = HoverActivationGate(anchor: CGPoint(x: 500, y: 500), threshold: 6)
+    expectEqual(gate.checkActivation(at: CGPoint(x: 500, y: 500)), false, "stationary cursor ignored")
+    expectEqual(gate.checkActivation(at: CGPoint(x: 503, y: 502)), false, "sub-threshold jitter ignored")
+    expectEqual(gate.checkActivation(at: CGPoint(x: 506, y: 500)), true, "armed at threshold")
+    expectEqual(gate.checkActivation(at: CGPoint(x: 500, y: 500)), true, "stays armed once triggered")
+
+    gate.reset(anchor: CGPoint(x: 600, y: 600))
+    expectEqual(gate.checkActivation(at: CGPoint(x: 601, y: 601)), false, "disarmed after reset")
+
+    let w0 = SwitcherItem(id: "w0", pid: 1, windowID: 1, appName: "A", title: "0", isMinimized: false, isHidden: false)
+    let w1 = SwitcherItem(id: "w1", pid: 2, windowID: 2, appName: "B", title: "1", isMinimized: false, isHidden: false)
+    let w2 = SwitcherItem(id: "w2", pid: 3, windowID: 3, appName: "C", title: "2", isMinimized: false, isHidden: false)
+
+    var state = SwitcherState()
+    state.open(with: [w0, w1, w2]) // selects w1 (index 1)
+    expectEqual(state.remove(id: "w0"), true)
+    expectEqual(state.selectedItem, w1, "removing item before selection preserves selection")
+    expectEqual(state.remove(id: "w2"), true)
+    expectEqual(state.selectedItem, w1)
+    expectEqual(state.remove(id: "w1"), false, "removing last item closes switcher")
+    expectEqual(state.isVisible, false)
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

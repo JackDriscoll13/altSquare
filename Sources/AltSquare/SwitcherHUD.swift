@@ -11,11 +11,28 @@ private protocol SwitcherItemView: NSView {
 @MainActor
 private final class SwitcherRowView: NSView, SwitcherItemView {
     private let onClick: () -> Void
-    private var isSelectedRow: Bool
+    private let onHover: () -> Void
+    private let onClose: () -> Void
+    private let onToggleMinimize: () -> Void
 
-    init(entry: LiveWindowEntry, isSelected: Bool, onClick: @escaping () -> Void) {
+    private var isSelectedRow: Bool
+    private var trackingAreaRef: NSTrackingArea?
+    private let actionsStack: NSStackView
+
+    init(
+        entry: LiveWindowEntry,
+        isSelected: Bool,
+        onClick: @escaping () -> Void,
+        onHover: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onToggleMinimize: @escaping () -> Void
+    ) {
         self.onClick = onClick
+        self.onHover = onHover
+        self.onClose = onClose
+        self.onToggleMinimize = onToggleMinimize
         self.isSelectedRow = isSelected
+        self.actionsStack = NSStackView()
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -68,6 +85,26 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
             rowStack.addArrangedSubview(badge)
         }
 
+        let minimizeBtn = HoverActionButton(
+            symbolName: entry.item.isMinimized ? "plus" : "minus",
+            tooltip: entry.item.isMinimized ? "Restore Window" : "Minimize Window",
+            hoverTint: NSColor.systemOrange.withAlphaComponent(0.85),
+            onPress: onToggleMinimize
+        )
+        let closeBtn = HoverActionButton(
+            symbolName: "xmark",
+            tooltip: "Close Window",
+            hoverTint: NSColor.systemRed.withAlphaComponent(0.9),
+            onPress: onClose
+        )
+        actionsStack.orientation = .horizontal
+        actionsStack.alignment = .centerY
+        actionsStack.spacing = 4
+        actionsStack.addArrangedSubview(minimizeBtn)
+        actionsStack.addArrangedSubview(closeBtn)
+        actionsStack.isHidden = true
+        rowStack.addArrangedSubview(actionsStack)
+
         addSubview(rowStack)
         NSLayoutConstraint.activate([
             rowStack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -81,6 +118,41 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        actionsStack.isHidden = false
+        onHover()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if actionsStack.isHidden {
+            actionsStack.isHidden = false
+        }
+        onHover()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        actionsStack.isHidden = true
     }
 
     func setSelected(_ selected: Bool) {
@@ -110,18 +182,30 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
 @MainActor
 private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
     private let onClick: () -> Void
+    private let onHover: () -> Void
+    private let onClose: () -> Void
+    private let onToggleMinimize: () -> Void
+
     private var isSelectedCard: Bool
+    private var trackingAreaRef: NSTrackingArea?
     private let thumbnailView = AspectFitImageView()
     private let fallbackIconView = NSImageView()
+    private let actionsOverlay = NSStackView()
 
     init(
         entry: LiveWindowEntry,
         isSelected: Bool,
         width: CGFloat,
         height: CGFloat,
-        onClick: @escaping () -> Void
+        onClick: @escaping () -> Void,
+        onHover: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onToggleMinimize: @escaping () -> Void
     ) {
         self.onClick = onClick
+        self.onHover = onHover
+        self.onClose = onClose
+        self.onToggleMinimize = onToggleMinimize
         self.isSelectedCard = isSelected
         super.init(frame: .zero)
 
@@ -180,8 +264,29 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
         fallbackIconView.imageScaling = .scaleProportionallyUpOrDown
         fallbackIconView.translatesAutoresizingMaskIntoConstraints = false
 
+        let minimizeBtn = HoverActionButton(
+            symbolName: entry.item.isMinimized ? "plus" : "minus",
+            tooltip: entry.item.isMinimized ? "Restore Window" : "Minimize Window",
+            hoverTint: NSColor.systemOrange.withAlphaComponent(0.85),
+            onPress: onToggleMinimize
+        )
+        let closeBtn = HoverActionButton(
+            symbolName: "xmark",
+            tooltip: "Close Window",
+            hoverTint: NSColor.systemRed.withAlphaComponent(0.9),
+            onPress: onClose
+        )
+        actionsOverlay.orientation = .horizontal
+        actionsOverlay.alignment = .centerY
+        actionsOverlay.spacing = 4
+        actionsOverlay.addArrangedSubview(minimizeBtn)
+        actionsOverlay.addArrangedSubview(closeBtn)
+        actionsOverlay.isHidden = true
+        actionsOverlay.translatesAutoresizingMaskIntoConstraints = false
+
         thumbContainer.addSubview(thumbnailView)
         thumbContainer.addSubview(fallbackIconView)
+        thumbContainer.addSubview(actionsOverlay)
 
         addSubview(headerStack)
         addSubview(thumbContainer)
@@ -209,12 +314,50 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
             fallbackIconView.centerYAnchor.constraint(equalTo: thumbContainer.centerYAnchor),
             fallbackIconView.widthAnchor.constraint(equalToConstant: 44),
             fallbackIconView.heightAnchor.constraint(equalToConstant: 44),
+
+            actionsOverlay.topAnchor.constraint(equalTo: thumbContainer.topAnchor, constant: 6),
+            actionsOverlay.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor, constant: -6),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        actionsOverlay.isHidden = false
+        onHover()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if actionsOverlay.isHidden {
+            actionsOverlay.isHidden = false
+        }
+        onHover()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        actionsOverlay.isHidden = true
     }
 
     func setThumbnail(_ cgImage: CGImage?) {
@@ -286,9 +429,13 @@ final class SwitcherHUD {
     private var itemViews: [SwitcherItemView] = []
     private var cardsByEntryID: [String: SwitcherThumbnailCardView] = [:]
     private var currentLayout: SwitcherLayout = .horizontalThumbnails
+    private var hoverGate = HoverActivationGate()
 
     private(set) var targetDisplay: DisplayInfo?
     var onSelectIndex: ((Int) -> Void)?
+    var onHoverIndex: ((Int) -> Void)?
+    var onCloseIndex: ((Int) -> Void)?
+    var onToggleMinimizeIndex: ((Int) -> Void)?
 
     // Layout constants
     private static let verticalListWidth: CGFloat = 310
@@ -389,9 +536,13 @@ final class SwitcherHUD {
         entries: [LiveWindowEntry],
         selectedIndex: Int,
         layout: SwitcherLayout,
-        headerText: String? = nil
+        headerText: String? = nil,
+        resetHoverGate: Bool = true
     ) {
         currentLayout = layout
+        if resetHoverGate {
+            hoverGate.reset(anchor: NSEvent.mouseLocation)
+        }
 
         let hasHeader = (headerText != nil && !(headerText?.isEmpty ?? true))
         headerLabel.stringValue = headerText ?? ""
@@ -490,11 +641,22 @@ final class SwitcherHUD {
         scrollItemIntoView(index: selectedIndex)
     }
 
-    func updateSelection(selectedIndex: Int) {
+    func updateSelection(selectedIndex: Int, fromKeyboard: Bool = true) {
+        if fromKeyboard {
+            // Re-anchor hover gate so a stationary cursor doesn't immediately override keyboard navigation.
+            hoverGate.reset(anchor: NSEvent.mouseLocation)
+        }
         for (index, itemView) in itemViews.enumerated() {
             itemView.setSelected(index == selectedIndex)
         }
-        scrollItemIntoView(index: selectedIndex)
+        if fromKeyboard {
+            scrollItemIntoView(index: selectedIndex)
+        }
+    }
+
+    private func handleItemHover(index: Int) {
+        guard hoverGate.checkActivation(at: NSEvent.mouseLocation) else { return }
+        onHoverIndex?(index)
     }
 
     /// Updates the right-side preview pane (used in `verticalWithPreview` mode).
@@ -776,6 +938,15 @@ final class SwitcherHUD {
                 isSelected: index == selectedIndex,
                 onClick: { [weak self] in
                     self?.onSelectIndex?(index)
+                },
+                onHover: { [weak self] in
+                    self?.handleItemHover(index: index)
+                },
+                onClose: { [weak self] in
+                    self?.onCloseIndex?(index)
+                },
+                onToggleMinimize: { [weak self] in
+                    self?.onToggleMinimizeIndex?(index)
                 }
             )
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -811,6 +982,15 @@ final class SwitcherHUD {
                     height: Self.cardHeight,
                     onClick: { [weak self] in
                         self?.onSelectIndex?(cardIndex)
+                    },
+                    onHover: { [weak self] in
+                        self?.handleItemHover(index: cardIndex)
+                    },
+                    onClose: { [weak self] in
+                        self?.onCloseIndex?(cardIndex)
+                    },
+                    onToggleMinimize: { [weak self] in
+                        self?.onToggleMinimizeIndex?(cardIndex)
                     }
                 )
                 card.translatesAutoresizingMaskIntoConstraints = false
@@ -838,6 +1018,83 @@ final class SwitcherHUD {
     private func screenUnderMouse() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(mouse) }
+    }
+}
+
+/// Subtle circular icon button shown on card/row hover for Close (`×`) and Minimize (`−`).
+@MainActor
+private final class HoverActionButton: NSView {
+    private let hoverTint: NSColor
+    private let onPress: () -> Void
+    private var trackingAreaRef: NSTrackingArea?
+    private var isHovered = false
+
+    init(symbolName: String, tooltip: String, hoverTint: NSColor, onPress: @escaping () -> Void) {
+        self.hoverTint = hoverTint
+        self.onPress = onPress
+        super.init(frame: .zero)
+
+        toolTip = tooltip
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        layer?.borderWidth = 0.75
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = NSImageView()
+        let config = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .bold)
+        icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(config)
+        icon.contentTintColor = .white
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(icon)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 18),
+            heightAnchor.constraint(equalToConstant: 18),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        layer?.backgroundColor = hoverTint.cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // Consume the click so the parent card/row doesn't switch to the window.
+        onPress()
     }
 }
 
