@@ -92,6 +92,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addActionItem("Open Accessibility Settings", action: #selector(openAccessibilitySettings))
         }
 
+        let screenGranted = Permissions.isScreenRecordingGranted
+        addInfoItem(screenGranted ? "Screen Recording: Granted" : "Screen Recording: Not Granted (Previews Off)")
+
+        if !screenGranted {
+            addActionItem("Request Screen Recording Access…", action: #selector(requestScreenRecording))
+            addActionItem("Open Screen Recording Settings", action: #selector(openScreenRecordingSettings))
+        }
+
         let throwMod = shortcutStore.bindings.throwModifier.shortLabel
         if inputMonitor.isRunning {
             addInfoItem("Window Switcher: ⌥⇥ (Opt + Tab)")
@@ -192,6 +200,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openAccessibilitySettings() {
         Permissions.openAccessibilitySettings()
+    }
+
+    @objc private func requestScreenRecording() {
+        Permissions.requestScreenRecordingPrompt()
+    }
+
+    @objc private func openScreenRecordingSettings() {
+        Permissions.openScreenRecordingSettings()
     }
 
     @objc private func logFrontWindow() {

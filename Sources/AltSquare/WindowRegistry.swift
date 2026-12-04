@@ -65,8 +65,10 @@ final class WindowRegistry {
         guard Permissions.isAccessibilityGranted else { return [] }
 
         let selfPID = ProcessInfo.processInfo.processIdentifier
-        let onScreenWindows = fetchOnScreenWindows()
-        var usedWindowIDs: Set<UInt32> = []
+        let onScreenWindows = fetchCGWindows(onScreenOnly: true)
+        let allCGWindows = fetchCGWindows(onScreenOnly: false)
+        var usedOnScreenIDs: Set<UInt32> = []
+        var usedAllIDs: Set<UInt32> = []
 
         var entriesByID: [String: LiveWindowEntry] = [:]
         var sortInputs: [MRUOrder.SortInput] = []
@@ -91,17 +93,29 @@ final class WindowRegistry {
                 let isHidden = app.isHidden
                 let frame = readFrame(of: window)
 
-                // Match against on-screen CGWindowList to get both front-to-back Z-order and CGWindowID.
-                let matchedCG = (!isMinimized && !isHidden)
-                    ? matchOnScreenWindow(pid: pid, frame: frame, candidates: onScreenWindows, excluding: usedWindowIDs)
+                // Match against on-screen CGWindowList for exact front-to-back Z-order.
+                let matchedOnScreen = (!isMinimized && !isHidden)
+                    ? matchCGWindow(pid: pid, frame: frame, candidates: onScreenWindows, excluding: usedOnScreenIDs)
                     : nil
 
-                if let matchedCG {
-                    usedWindowIDs.insert(matchedCG.windowID)
+                if let matchedOnScreen {
+                    usedOnScreenIDs.insert(matchedOnScreen.windowID)
+                    usedAllIDs.insert(matchedOnScreen.windowID)
+                }
+
+                // Also resolve CGWindowID for minimized/hidden windows so cached/SCKit thumbnails still match.
+                let resolvedWindowID: UInt32?
+                if let matchedOnScreen {
+                    resolvedWindowID = matchedOnScreen.windowID
+                } else if let matchedAny = matchCGWindow(pid: pid, frame: frame, candidates: allCGWindows, excluding: usedAllIDs) {
+                    usedAllIDs.insert(matchedAny.windowID)
+                    resolvedWindowID = matchedAny.windowID
+                } else {
+                    resolvedWindowID = nil
                 }
 
                 let stableID: String
-                if let cgID = matchedCG?.windowID {
+                if let cgID = resolvedWindowID {
                     stableID = "cg:\(cgID)"
                 } else {
                     stableID = "ax:\(pid):\(CFHash(window)):\(index)"
@@ -110,7 +124,7 @@ final class WindowRegistry {
                 let item = SwitcherItem(
                     id: stableID,
                     pid: pid,
-                    windowID: matchedCG?.windowID,
+                    windowID: resolvedWindowID,
                     appName: appName,
                     title: title,
                     isMinimized: isMinimized,
@@ -130,7 +144,7 @@ final class WindowRegistry {
                 sortInputs.append(
                     MRUOrder.SortInput(
                         item: item,
-                        zOrderIndex: matchedCG?.zOrder,
+                        zOrderIndex: matchedOnScreen?.zOrder,
                         mruSequence: mruRank
                     )
                 )
@@ -179,9 +193,12 @@ final class WindowRegistry {
         return true
     }
 
-    private func fetchOnScreenWindows() -> [OnScreenWindowInfo] {
+    private func fetchCGWindows(onScreenOnly: Bool) -> [OnScreenWindowInfo] {
+        let options: CGWindowListOption = onScreenOnly
+            ? [.optionOnScreenOnly, .excludeDesktopElements]
+            : [.excludeDesktopElements]
         guard let rawList = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements],
+            options,
             kCGNullWindowID
         ) as? [[String: Any]] else {
             return []
@@ -209,7 +226,7 @@ final class WindowRegistry {
         return result
     }
 
-    private func matchOnScreenWindow(
+    private func matchCGWindow(
         pid: pid_t,
         frame: CGRect?,
         candidates: [OnScreenWindowInfo],
