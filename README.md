@@ -2,7 +2,7 @@
 
 A lightweight, native macOS window manager and window switcher combining Rectangle-style positioning with AltTab-style window switching—plus workflows that only work when both live in the same engine (like Snap + Pair and slot-based window stacking).
 
-Built incrementally in Swift + AppKit using public macOS APIs (`AXUIElement`, `Carbon` hotkeys, `CGEventTap`, `ScreenCaptureKit`, `AppKit`).
+Built incrementally in Swift + AppKit using public macOS APIs (`AXUIElement`, `CGEventTap`, `ScreenCaptureKit`, `AppKit`).
 
 See [FEATURES.md](./FEATURES.md) for the full feature inventory and incremental roadmap.
 
@@ -23,15 +23,17 @@ To see console logs directly in your terminal while testing:
 ./build/AltSquare.app/Contents/MacOS/AltSquare
 ```
 
-## Keyboard Shortcuts & Window Throw (Current)
+## Default Shortcuts & Window Throw (Customizable)
 
-| Action | Shortcut | Window Throw |
+All shortcuts and the Window Throw modifier can be customized via **Menu Bar → Shortcuts…**.
+
+| Action | Default Shortcut | Window Throw |
 | --- | --- | --- |
-| Left Half | `Ctrl + Opt + ←` | `Ctrl + Opt` + click & drag **left** on any window |
-| Right Half | `Ctrl + Opt + →` | `Ctrl + Opt` + click & drag **right** on any window |
-| Fullscreen | `Cmd + Opt + Return` | `Ctrl + Opt` + click & drag **up** on any window |
+| Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** on any window |
+| Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** on any window |
+| Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** on any window |
 
-*(Drag back to center or down before releasing to cancel a Window Throw. Quit Rectangle while testing so both apps don't compete for the same shortcuts.)*
+*(Drag downward or stay near the click point to freely move the window without snapping.)*
 
 ## Keeping Accessibility Permissions Across Rebuilds
 

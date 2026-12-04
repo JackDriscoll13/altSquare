@@ -1,14 +1,10 @@
 import AltSquareCore
 import AppKit
-import Carbon.HIToolbox
 import CoreGraphics
 
-/// Listens for `Ctrl + Opt + Left-Click & Drag` to grab and throw the window under the cursor:
-/// - The window moves live with your cursor as you drag from anywhere inside it.
-/// - Dragging left / right / up previews and snaps into Left Half / Right Half / Fullscreen on release.
-/// - Dragging downward (or staying in the dead zone) hides the preview and leaves the window where you placed it.
+/// Single `CGEventTap` handling both customizable keyboard snap shortcuts and live-drag Window Throw.
 @MainActor
-final class WindowThrowMonitor {
+final class GlobalInputMonitor {
     private struct ActiveThrow {
         let capturedWindow: CapturedWindow
         let cursorOrigin: CGPoint
@@ -18,18 +14,23 @@ final class WindowThrowMonitor {
     }
 
     private let windowController: AXWindowController
+    private let shortcutStore: ShortcutStore
     private let previewOverlay = SnapPreviewOverlay()
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var activeThrow: ActiveThrow?
 
+    /// Set to `true` while the Shortcuts window is recording a new key combo so events pass through.
+    var isRecordingShortcut = false
+
     var isRunning: Bool {
         eventTap != nil
     }
 
-    init(windowController: AXWindowController) {
+    init(windowController: AXWindowController, shortcutStore: ShortcutStore) {
         self.windowController = windowController
+        self.shortcutStore = shortcutStore
     }
 
     /// Starts the `CGEventTap` if Accessibility is granted and the tap isn't already active.
@@ -47,7 +48,7 @@ final class WindowThrowMonitor {
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
-            let monitor = Unmanaged<WindowThrowMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+            let monitor = Unmanaged<GlobalInputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
             let flags = event.flags
             let location = event.location
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
@@ -72,7 +73,7 @@ final class WindowThrowMonitor {
             callback: callback,
             userInfo: userInfo
         ) else {
-            print("[altSquare] Failed to create CGEventTap for Window Throw.")
+            print("[altSquare] Failed to create CGEventTap.")
             fflush(stdout)
             return false
         }
@@ -84,7 +85,7 @@ final class WindowThrowMonitor {
         eventTap = tap
         runLoopSource = source
 
-        print("[altSquare] Window Throw active (Ctrl + Opt + Click & Drag: Left / Right / Up).")
+        print("[altSquare] Global input monitor active (shortcuts + Window Throw).")
         fflush(stdout)
         return true
     }
@@ -121,20 +122,26 @@ final class WindowThrowMonitor {
             return false
         }
 
+        let modifiers = ModifierFlags(cgEventFlags: flags)
+
         switch type {
         case .keyDown:
-            if isFullscreenChord(keyCode: keyCode, flags: flags) {
+            guard !isRecordingShortcut else { return false }
+            guard keyCode >= 0, keyCode <= Int64(UInt16.max) else { return false }
+
+            if let action = shortcutStore.bindings.action(matching: UInt16(keyCode), modifiers: modifiers) {
                 if !isAutorepeat {
-                    print("[altSquare] Hotkey fired: Fullscreen (⌥⌘↩)")
+                    print("[altSquare] Hotkey fired: \(action.displayName)")
                     fflush(stdout)
-                    windowController.perform(.fullscreen)
+                    windowController.perform(action)
                 }
                 return true
             }
             return false
 
         case .leftMouseDown:
-            guard isThrowModifierHeld(flags) else {
+            guard !isRecordingShortcut else { return false }
+            guard modifiers == shortcutStore.bindings.throwModifier.modifiers else {
                 return false
             }
 
@@ -155,7 +162,6 @@ final class WindowThrowMonitor {
                 restoreEnhancedUI: restoreEnhancedUI,
                 targetDisplay: display
             )
-            // Swallow the click so the underlying app doesn't select text or click a button.
             return true
 
         case .leftMouseDragged:
@@ -163,7 +169,6 @@ final class WindowThrowMonitor {
                 return false
             }
 
-            // Move the window live with the cursor so it feels directly grabbed.
             let dx = location.x - throwState.cursorOrigin.x
             let dy = location.y - throwState.cursorOrigin.y
             let liveOrigin = CGPoint(
@@ -216,21 +221,6 @@ final class WindowThrowMonitor {
         default:
             return false
         }
-    }
-
-    private func isFullscreenChord(keyCode: Int64, flags: CGEventFlags) -> Bool {
-        guard keyCode == Int64(kVK_Return) || keyCode == Int64(kVK_ANSI_KeypadEnter) else {
-            return false
-        }
-        let relevant: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift]
-        let expected: CGEventFlags = [.maskCommand, .maskAlternate]
-        return flags.intersection(relevant) == expected
-    }
-
-    private func isThrowModifierHeld(_ flags: CGEventFlags) -> Bool {
-        let relevant: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift]
-        let expected: CGEventFlags = [.maskControl, .maskAlternate]
-        return flags.intersection(relevant) == expected
     }
 
     private func cancelActiveThrow() {

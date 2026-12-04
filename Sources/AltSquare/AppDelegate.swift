@@ -7,9 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var lastSnapshot: WindowSnapshot?
 
+    private let shortcutStore = ShortcutStore()
     private let windowController = AXWindowController()
-    private var hotKeyManager: HotKeyManager!
-    private var windowThrowMonitor: WindowThrowMonitor!
+    private var inputMonitor: GlobalInputMonitor!
+    private var shortcutsWindowController: ShortcutsWindowController!
     private var permissionPollTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -26,13 +27,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        hotKeyManager = HotKeyManager { [weak self] action in
-            self?.windowController.perform(action)
-        }
-        hotKeyManager.registerDefaultBindings()
+        inputMonitor = GlobalInputMonitor(
+            windowController: windowController,
+            shortcutStore: shortcutStore
+        )
+        shortcutsWindowController = ShortcutsWindowController(
+            shortcutStore: shortcutStore,
+            onRecordingStateChanged: { [weak self] isRecording in
+                self?.inputMonitor.isRecordingShortcut = isRecording
+            }
+        )
 
-        windowThrowMonitor = WindowThrowMonitor(windowController: windowController)
-        if !windowThrowMonitor.startIfNeeded() {
+        if !inputMonitor.startIfNeeded() {
             startPermissionPoll()
         }
 
@@ -46,12 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permissionPollTimer?.invalidate()
-        windowThrowMonitor?.stop()
-        hotKeyManager?.unregisterAll()
+        inputMonitor?.stop()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        _ = windowThrowMonitor.startIfNeeded()
+        _ = inputMonitor.startIfNeeded()
         rebuildMenu()
     }
 
@@ -60,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         permissionPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.windowThrowMonitor.startIfNeeded() {
+                if self.inputMonitor.startIfNeeded() {
                     self.permissionPollTimer?.invalidate()
                     self.permissionPollTimer = nil
                 }
@@ -79,16 +84,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addActionItem("Open Accessibility Settings", action: #selector(openAccessibilitySettings))
         }
 
-        let throwStatus = windowThrowMonitor.isRunning
-            ? "Window Throw: ⌃⌥ + Drag (Left / Right / Up)"
+        let throwMod = shortcutStore.bindings.throwModifier.shortLabel
+        let throwStatus = inputMonitor.isRunning
+            ? "Window Throw: \(throwMod) + Drag (Left / Right / Up)"
             : "Window Throw: Waiting for Accessibility"
         addInfoItem(throwStatus)
 
         menu.addItem(.separator())
 
         for snap in SnapAction.allCases {
+            let hint = shortcutStore.bindings.shortcut(for: snap)?.displayString ?? "Unassigned"
             let item = NSMenuItem(
-                title: "\(snap.displayName)  \(snap.shortcutHint)",
+                title: "\(snap.displayName)  \(hint)",
                 action: #selector(performSnapFromMenu(_:)),
                 keyEquivalent: ""
             )
@@ -97,6 +104,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = granted
             menu.addItem(item)
         }
+
+        menu.addItem(.separator())
+
+        let shortcutsItem = NSMenuItem(
+            title: "Shortcuts…",
+            action: #selector(openShortcuts),
+            keyEquivalent: ","
+        )
+        shortcutsItem.target = self
+        menu.addItem(shortcutsItem)
 
         menu.addItem(.separator())
 
@@ -153,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         windowController.perform(action)
+    }
+
+    @objc private func openShortcuts() {
+        shortcutsWindowController.showWindow()
     }
 
     @objc private func requestAccessibility() {

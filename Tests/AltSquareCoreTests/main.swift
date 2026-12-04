@@ -104,6 +104,35 @@ run("ThrowGesture classifies left, right, up, dead zone, and downward cancel in 
     expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2005, y: -40)), nil, "drag down cancels")
 }
 
+run("ShortcutBindings defaults use Cmd+Opt, support Keypad Enter, resolve conflicts, and round-trip JSON") {
+    let defaults = ShortcutBindings.defaults
+    expectEqual(defaults.throwModifier, .commandOption)
+    expectEqual(defaults.shortcut(for: .leftHalf)?.displayString, "⌥⌘←")
+    expectEqual(defaults.shortcut(for: .rightHalf)?.displayString, "⌥⌘→")
+    expectEqual(defaults.shortcut(for: .fullscreen)?.displayString, "⌥⌘↩")
+
+    // Matches both Return (36) and Keypad Enter (76)
+    expectEqual(defaults.action(matching: KeyShortcut.returnKeyCode, modifiers: [.command, .option]), .fullscreen)
+    expectEqual(defaults.action(matching: KeyShortcut.keypadEnterKeyCode, modifiers: [.command, .option]), .fullscreen)
+
+    // Rebinding Fullscreen to Opt+Return clears conflict if later assigned elsewhere
+    let optReturn = KeyShortcut(keyCode: KeyShortcut.returnKeyCode, modifiers: [.option])
+    let updated = defaults.updating(shortcut: optReturn, for: .fullscreen)
+    expectEqual(updated.shortcut(for: .fullscreen)?.displayString, "⌥↩")
+    expectEqual(updated.action(matching: KeyShortcut.returnKeyCode, modifiers: [.option]), .fullscreen)
+
+    // Assigning Left Half's shortcut to Right Half clears Left Half so bindings stay unique
+    let leftShortcut = defaults.shortcut(for: .leftHalf)!
+    let reassigned = defaults.updating(shortcut: leftShortcut, for: .rightHalf)
+    expectEqual(reassigned.shortcut(for: .leftHalf), nil, "conflicting binding cleared")
+    expectEqual(reassigned.shortcut(for: .rightHalf), leftShortcut)
+
+    // JSON persistence round-trip
+    let encoded = try! JSONEncoder().encode(updated)
+    let decoded = try! JSONDecoder().decode(ShortcutBindings.self, from: encoded)
+    expectEqual(decoded, updated, "JSON round-trip")
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

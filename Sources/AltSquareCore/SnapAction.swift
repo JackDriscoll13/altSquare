@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SnapAction: String, CaseIterable, Sendable, Hashable {
+public enum SnapAction: String, CaseIterable, Codable, Sendable, Hashable {
     case leftHalf
     case rightHalf
     case fullscreen
@@ -10,14 +10,6 @@ public enum SnapAction: String, CaseIterable, Sendable, Hashable {
         case .leftHalf: "Left Half"
         case .rightHalf: "Right Half"
         case .fullscreen: "Fullscreen"
-        }
-    }
-
-    public var shortcutHint: String {
-        switch self {
-        case .leftHalf: "⌃⌥←"
-        case .rightHalf: "⌃⌥→"
-        case .fullscreen: "⌥⌘↩"
         }
     }
 }
