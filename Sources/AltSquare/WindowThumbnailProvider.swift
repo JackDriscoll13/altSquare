@@ -9,11 +9,21 @@ actor WindowThumbnailProvider {
     private var sessionWindowsByID: [UInt32: SCWindow] = [:]
 
     private let maxCacheEntries = 36
-    private let maxCaptureDimension: CGFloat = 720
 
     /// Returns the most recently cached thumbnail for `windowID`, if available (instant, no capture).
     func cachedImage(for windowID: UInt32) -> CGImage? {
         cache[windowID]
+    }
+
+    /// Batch lookup of cached thumbnails for instant frame-1 rendering of horizontal grids.
+    func cachedImages(for windowIDs: [UInt32]) -> [UInt32: CGImage] {
+        var result: [UInt32: CGImage] = [:]
+        for id in windowIDs {
+            if let image = cache[id] {
+                result[id] = image
+            }
+        }
+        return result
     }
 
     /// Refreshes the `SCShareableContent` window snapshot for a new switcher HUD session.
@@ -43,7 +53,7 @@ actor WindowThumbnailProvider {
     }
 
     /// Captures a fresh preview image for `windowID` (falling back to cached image if capture fails).
-    func captureThumbnail(for windowID: UInt32) async -> CGImage? {
+    func captureThumbnail(for windowID: UInt32, maxDimension: CGFloat = 720) async -> CGImage? {
         guard Permissions.isScreenRecordingGranted else {
             return nil
         }
@@ -61,7 +71,7 @@ actor WindowThumbnailProvider {
             return cache[windowID]
         }
 
-        let scale = min(1.0, maxCaptureDimension / max(frame.width, frame.height))
+        let scale = min(1.0, maxDimension / max(frame.width, frame.height))
         let config = SCStreamConfiguration()
         config.width = max(1, Int((frame.width * scale).rounded()))
         config.height = max(1, Int((frame.height * scale).rounded()))

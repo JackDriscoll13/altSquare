@@ -3,16 +3,18 @@ import AppKit
 import ApplicationServices
 
 /// Coordinates window discovery, MRU selection state, live `ScreenCaptureKit` preview thumbnails,
-/// the floating switcher HUD, and direct placement (Left Half / Right Half / Fullscreen).
+/// configurable HUD layouts, and direct placement (Left Half / Right Half / Fullscreen).
 @MainActor
 final class WindowSwitcherController {
     private let registry: WindowRegistry
     private let windowController: AXWindowController
+    private let shortcutStore: ShortcutStore
     private let thumbnailProvider = WindowThumbnailProvider()
     private let hud = SwitcherHUD()
 
     private var state = SwitcherState()
     private var entries: [LiveWindowEntry] = []
+    private var activeLayout: SwitcherLayout = .verticalWithPreview
     private var previewTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
 
@@ -27,9 +29,14 @@ final class WindowSwitcherController {
         hud.contains(axPoint: axPoint)
     }
 
-    init(registry: WindowRegistry, windowController: AXWindowController) {
+    init(
+        registry: WindowRegistry,
+        windowController: AXWindowController,
+        shortcutStore: ShortcutStore
+    ) {
         self.registry = registry
         self.windowController = windowController
+        self.shortcutStore = shortcutStore
         self.hud.onSelectIndex = { [weak self] index in
             self?.commit(index: index)
         }
@@ -50,9 +57,11 @@ final class WindowSwitcherController {
                 onVisibilityChanged?(false)
                 return
             }
-            hud.show(entries: entries, selectedIndex: state.selectedIndex)
+
+            activeLayout = shortcutStore.bindings.switcherLayout
+            hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout)
             onVisibilityChanged?(true)
-            startPreviewSessionAndLoadCurrent()
+            startThumbnailsForSession()
         } else {
             if backwards {
                 state.selectPrevious()
@@ -60,7 +69,9 @@ final class WindowSwitcherController {
                 state.selectNext()
             }
             hud.updateSelection(selectedIndex: state.selectedIndex)
-            loadPreviewForCurrentSelection()
+            if activeLayout == .verticalWithPreview {
+                loadSidePreviewForCurrentSelection()
+            }
         }
     }
 
@@ -68,14 +79,18 @@ final class WindowSwitcherController {
         guard state.isVisible else { return }
         state.selectNext()
         hud.updateSelection(selectedIndex: state.selectedIndex)
-        loadPreviewForCurrentSelection()
+        if activeLayout == .verticalWithPreview {
+            loadSidePreviewForCurrentSelection()
+        }
     }
 
     func stepBackward() {
         guard state.isVisible else { return }
         state.selectPrevious()
         hud.updateSelection(selectedIndex: state.selectedIndex)
-        loadPreviewForCurrentSelection()
+        if activeLayout == .verticalWithPreview {
+            loadSidePreviewForCurrentSelection()
+        }
     }
 
     /// Commits the highlighted window, focusing it and optionally snapping it onto the HUD's monitor.
@@ -151,12 +166,24 @@ final class WindowSwitcherController {
 
     // MARK: - Live Preview Capture
 
-    private func startPreviewSessionAndLoadCurrent() {
+    private func startThumbnailsForSession() {
         stopPreviewTasks()
+
+        switch activeLayout {
+        case .compactList:
+            return
+        case .verticalWithPreview:
+            startVerticalSidePreviewSession()
+        case .horizontalThumbnails:
+            startHorizontalGridPreviewSession()
+        }
+    }
+
+    private func startVerticalSidePreviewSession() {
         guard let selectedEntry = currentSelectedEntry() else { return }
 
         let granted = Permissions.isScreenRecordingGranted
-        hud.updatePreview(for: selectedEntry, image: nil, screenRecordingGranted: granted)
+        hud.updateSidePreview(for: selectedEntry, cgImage: nil, screenRecordingGranted: granted)
         guard granted else { return }
 
         let selectedID = selectedEntry.item.id
@@ -166,39 +193,34 @@ final class WindowSwitcherController {
         previewTask = Task { [weak self] in
             guard let self else { return }
 
-            // Show cached image immediately on frame 1 if we have one.
             if let windowID = selectedWindowID,
                let cached = await self.thumbnailProvider.cachedImage(for: windowID),
                !Task.isCancelled,
                self.currentSelectedEntry()?.item.id == selectedID {
-                let nsImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
-                self.hud.updatePreview(for: selectedEntry, image: nsImage, screenRecordingGranted: true)
+                self.hud.updateSidePreview(for: selectedEntry, cgImage: cached, screenRecordingGranted: true)
             }
 
-            // Refresh SCShareableContent once for this HUD session, then capture the active preview live.
             await self.thumbnailProvider.beginSession()
             guard !Task.isCancelled else { return }
 
             if let windowID = selectedWindowID,
-               let live = await self.thumbnailProvider.captureThumbnail(for: windowID),
+               let live = await self.thumbnailProvider.captureThumbnail(for: windowID, maxDimension: 720),
                !Task.isCancelled,
                self.currentSelectedEntry()?.item.id == selectedID {
-                let nsImage = NSImage(cgImage: live, size: NSSize(width: live.width, height: live.height))
-                self.hud.updatePreview(for: selectedEntry, image: nsImage, screenRecordingGranted: true)
+                self.hud.updateSidePreview(for: selectedEntry, cgImage: live, screenRecordingGranted: true)
             }
 
-            // Gently pre-warm the top few windows so subsequent Tab/Down steps feel instant.
             self.prewarmTask = Task { [weak self] in
                 guard let self else { return }
                 for windowID in prewarmWindowIDs where windowID != selectedWindowID {
                     guard !Task.isCancelled, self.state.isVisible else { return }
-                    _ = await self.thumbnailProvider.captureThumbnail(for: windowID)
+                    _ = await self.thumbnailProvider.captureThumbnail(for: windowID, maxDimension: 720)
                 }
             }
         }
     }
 
-    private func loadPreviewForCurrentSelection() {
+    private func loadSidePreviewForCurrentSelection() {
         previewTask?.cancel()
         guard let selectedEntry = currentSelectedEntry() else { return }
 
@@ -206,7 +228,7 @@ final class WindowSwitcherController {
         let selectedID = selectedEntry.item.id
 
         guard granted, let windowID = selectedEntry.item.windowID else {
-            hud.updatePreview(for: selectedEntry, image: nil, screenRecordingGranted: granted)
+            hud.updateSidePreview(for: selectedEntry, cgImage: nil, screenRecordingGranted: granted)
             return
         }
 
@@ -215,17 +237,59 @@ final class WindowSwitcherController {
 
             if let cached = await self.thumbnailProvider.cachedImage(for: windowID) {
                 guard !Task.isCancelled, self.currentSelectedEntry()?.item.id == selectedID else { return }
-                let nsImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
-                self.hud.updatePreview(for: selectedEntry, image: nsImage, screenRecordingGranted: true)
+                self.hud.updateSidePreview(for: selectedEntry, cgImage: cached, screenRecordingGranted: true)
             } else {
-                self.hud.updatePreview(for: selectedEntry, image: nil, screenRecordingGranted: true)
+                self.hud.updateSidePreview(for: selectedEntry, cgImage: nil, screenRecordingGranted: true)
             }
 
-            if let fresh = await self.thumbnailProvider.captureThumbnail(for: windowID),
+            if let fresh = await self.thumbnailProvider.captureThumbnail(for: windowID, maxDimension: 720),
                !Task.isCancelled,
                self.currentSelectedEntry()?.item.id == selectedID {
-                let nsImage = NSImage(cgImage: fresh, size: NSSize(width: fresh.width, height: fresh.height))
-                self.hud.updatePreview(for: selectedEntry, image: nsImage, screenRecordingGranted: true)
+                self.hud.updateSidePreview(for: selectedEntry, cgImage: fresh, screenRecordingGranted: true)
+            }
+        }
+    }
+
+    private func startHorizontalGridPreviewSession() {
+        guard Permissions.isScreenRecordingGranted else { return }
+
+        let targets: [(entryID: String, windowID: UInt32)] = entries.prefix(18).compactMap { entry in
+            guard let windowID = entry.item.windowID else { return nil }
+            return (entry.item.id, windowID)
+        }
+        guard !targets.isEmpty else { return }
+
+        let provider = thumbnailProvider
+        previewTask = Task { [weak self] in
+            guard let self else { return }
+
+            // Frame 1: populate all cached cards immediately.
+            let cachedMap = await provider.cachedImages(for: targets.map(\.windowID))
+            guard !Task.isCancelled, self.state.isVisible else { return }
+            for target in targets {
+                if let cached = cachedMap[target.windowID] {
+                    self.hud.updateGridThumbnail(forEntryID: target.entryID, cgImage: cached)
+                }
+            }
+
+            // Refresh SCShareableContent once, then capture visible cards in parallel at compact 400px size.
+            await provider.beginSession()
+            guard !Task.isCancelled, self.state.isVisible else { return }
+
+            await withTaskGroup(of: (String, CGImage?).self) { group in
+                for target in targets {
+                    group.addTask {
+                        let image = await provider.captureThumbnail(for: target.windowID, maxDimension: 400)
+                        return (target.entryID, image)
+                    }
+                }
+
+                for await (entryID, image) in group {
+                    guard !Task.isCancelled, self.state.isVisible else { break }
+                    if let image {
+                        self.hud.updateGridThumbnail(forEntryID: entryID, cgImage: image)
+                    }
+                }
             }
         }
     }

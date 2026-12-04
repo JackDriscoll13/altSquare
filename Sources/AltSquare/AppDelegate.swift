@@ -31,7 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         switcherController = WindowSwitcherController(
             registry: windowRegistry,
-            windowController: windowController
+            windowController: windowController,
+            shortcutStore: shortcutStore
         )
         inputMonitor = GlobalInputMonitor(
             windowController: windowController,
@@ -102,11 +103,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let throwMod = shortcutStore.bindings.throwModifier.shortLabel
         if inputMonitor.isRunning {
-            addInfoItem("Window Switcher: ⌥⇥ (Opt + Tab)")
+            addInfoItem("Window Switcher: ⌥⇥ (\(shortcutStore.bindings.switcherLayout.displayName))")
             addInfoItem("Window Throw: \(throwMod) + Drag (Left / Right / Up)")
         } else {
             addInfoItem("Input Monitor: Waiting for Accessibility")
         }
+
+        menu.addItem(.separator())
+
+        // Quick-switch submenu for Switcher HUD Layout
+        let layoutParent = NSMenuItem(title: "Switcher Layout", action: nil, keyEquivalent: "")
+        let layoutMenu = NSMenu()
+        let activeLayout = shortcutStore.bindings.switcherLayout
+        for layout in SwitcherLayout.allCases {
+            let item = NSMenuItem(
+                title: layout.displayName,
+                action: #selector(selectSwitcherLayout(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = layout.rawValue
+            item.target = self
+            item.state = (layout == activeLayout) ? .on : .off
+            layoutMenu.addItem(item)
+        }
+        layoutParent.submenu = layoutMenu
+        menu.addItem(layoutParent)
 
         menu.addItem(.separator())
 
@@ -188,6 +209,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         windowController.perform(action)
+    }
+
+    @objc private func selectSwitcherLayout(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let layout = SwitcherLayout(rawValue: raw)
+        else {
+            return
+        }
+        shortcutStore.setSwitcherLayout(layout)
     }
 
     @objc private func openShortcuts() {

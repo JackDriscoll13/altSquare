@@ -179,6 +179,42 @@ run("MRUOrder puts on-screen windows in Z-order ahead of minimized/hidden window
     expectEqual(ordered.map(\.id), ["a", "b", "c", "d"])
 }
 
+run("SwitcherLayout persists cleanly and SwitcherGridMetrics computes compact responsive grids") {
+    var bindings = ShortcutBindings.defaults
+    expectEqual(bindings.switcherLayout, .verticalWithPreview)
+    bindings.switcherLayout = .horizontalThumbnails
+    let data = try! JSONEncoder().encode(bindings)
+    let decoded = try! JSONDecoder().decode(ShortcutBindings.self, from: data)
+    expectEqual(decoded.switcherLayout, .horizontalThumbnails)
+
+    // Backward-compatible decoding when switcherLayout key is absent
+    let legacyJSON = #"{"snapShortcuts":[],"throwModifier":"commandOption"}"#.data(using: .utf8)!
+    let legacyDecoded = try! JSONDecoder().decode(ShortcutBindings.self, from: legacyJSON)
+    expectEqual(legacyDecoded.switcherLayout, .verticalWithPreview, "defaults when absent")
+
+    // Grid shrinks to item count when few windows are open
+    let smallGrid = SwitcherGridMetrics.compute(
+        itemCount: 3,
+        maxAvailableWidth: 1400,
+        cardWidth: 210,
+        spacing: 10,
+        outerPadding: 14
+    )
+    expectEqual(smallGrid, SwitcherGridMetrics(columns: 3, totalRows: 1, visibleRows: 1))
+
+    // Grid wraps and caps visible rows when many windows are open
+    let largeGrid = SwitcherGridMetrics.compute(
+        itemCount: 20,
+        maxAvailableWidth: 1400,
+        cardWidth: 210,
+        spacing: 10,
+        outerPadding: 14,
+        maxColumns: 5,
+        maxVisibleRows: 3
+    )
+    expectEqual(largeGrid, SwitcherGridMetrics(columns: 5, totalRows: 4, visibleRows: 3))
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

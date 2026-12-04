@@ -1,11 +1,17 @@
 import AltSquareCore
 import AppKit
 
-/// Single clickable row inside the vertical switcher list (icon + title + app name + optional status badge).
+/// Protocol shared by vertical list rows and horizontal thumbnail cards for uniform selection updates.
 @MainActor
-private final class SwitcherRowView: NSView {
+private protocol SwitcherItemView: NSView {
+    func setSelected(_ selected: Bool)
+}
+
+/// Clickable row used in Vertical + Preview and Compact List layouts.
+@MainActor
+private final class SwitcherRowView: NSView, SwitcherItemView {
     private let onClick: () -> Void
-    private var isSelectedRow: Bool = false
+    private var isSelectedRow: Bool
 
     init(entry: LiveWindowEntry, isSelected: Bool, onClick: @escaping () -> Void) {
         self.onClick = onClick
@@ -95,47 +101,203 @@ private final class SwitcherRowView: NSView {
     }
 }
 
-/// Non-activating floating AppKit HUD with a vertical MRU window list on the left
-/// and a live `ScreenCaptureKit` preview pane on the right.
+/// Clickable thumbnail card used in the Horizontal Thumbnails (AltTab-style) layout.
+@MainActor
+private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
+    private let onClick: () -> Void
+    private var isSelectedCard: Bool
+    private let thumbnailView = AspectFitImageView()
+    private let fallbackIconView = NSImageView()
+
+    init(
+        entry: LiveWindowEntry,
+        isSelected: Bool,
+        width: CGFloat,
+        height: CGFloat,
+        onClick: @escaping () -> Void
+    ) {
+        self.onClick = onClick
+        self.isSelectedCard = isSelected
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        updateSelectionStyle()
+
+        let appIcon = entry.icon ?? NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+
+        let headerIcon = NSImageView()
+        headerIcon.image = appIcon
+        headerIcon.imageScaling = .scaleProportionallyUpOrDown
+        headerIcon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            headerIcon.widthAnchor.constraint(equalToConstant: 18),
+            headerIcon.heightAnchor.constraint(equalToConstant: 18),
+        ])
+
+        var titleText = entry.item.displayTitle
+        if entry.item.isMinimized {
+            titleText += " (Min)"
+        } else if entry.item.isHidden {
+            titleText += " (Hidden)"
+        }
+        let titleLabel = NSTextField(labelWithString: titleText)
+        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let headerStack = NSStackView(views: [headerIcon, titleLabel])
+        headerStack.orientation = .horizontal
+        headerStack.alignment = .centerY
+        headerStack.spacing = 6
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let thumbContainer = NSView()
+        thumbContainer.wantsLayer = true
+        thumbContainer.layer?.cornerRadius = 8
+        thumbContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.24).cgColor
+        thumbContainer.layer?.borderWidth = 1
+        thumbContainer.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        thumbContainer.layer?.masksToBounds = true
+        thumbContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        thumbnailView.translatesAutoresizingMaskIntoConstraints = false
+        thumbnailView.isHidden = true
+
+        fallbackIconView.image = appIcon
+        fallbackIconView.imageScaling = .scaleProportionallyUpOrDown
+        fallbackIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        thumbContainer.addSubview(thumbnailView)
+        thumbContainer.addSubview(fallbackIconView)
+
+        addSubview(headerStack)
+        addSubview(thumbContainer)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: width),
+            heightAnchor.constraint(equalToConstant: height),
+
+            headerStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            headerStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            headerStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            headerStack.heightAnchor.constraint(equalToConstant: 20),
+
+            thumbContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            thumbContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            thumbContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 6),
+            thumbContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+
+            thumbnailView.leadingAnchor.constraint(equalTo: thumbContainer.leadingAnchor, constant: 4),
+            thumbnailView.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor, constant: -4),
+            thumbnailView.topAnchor.constraint(equalTo: thumbContainer.topAnchor, constant: 4),
+            thumbnailView.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor, constant: -4),
+
+            fallbackIconView.centerXAnchor.constraint(equalTo: thumbContainer.centerXAnchor),
+            fallbackIconView.centerYAnchor.constraint(equalTo: thumbContainer.centerYAnchor),
+            fallbackIconView.widthAnchor.constraint(equalToConstant: 44),
+            fallbackIconView.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func setThumbnail(_ cgImage: CGImage?) {
+        thumbnailView.setCGImage(cgImage)
+        let hasImage = cgImage != nil
+        thumbnailView.isHidden = !hasImage
+        fallbackIconView.isHidden = hasImage
+    }
+
+    func setSelected(_ selected: Bool) {
+        guard isSelectedCard != selected else { return }
+        isSelectedCard = selected
+        updateSelectionStyle()
+    }
+
+    private func updateSelectionStyle() {
+        if isSelectedCard {
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.28).cgColor
+            layer?.borderWidth = 2
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
+        } else {
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.05).cgColor
+            layer?.borderWidth = 1
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick()
+    }
+}
+
+/// Non-activating floating AppKit HUD supporting 3 layouts:
+/// - `verticalWithPreview`: vertical list on the left + single live preview pane on the right
+/// - `horizontalThumbnails`: classic AltTab-style wrapping thumbnail card grid
+/// - `compactList`: clean vertical list with no preview pane
 @MainActor
 final class SwitcherHUD {
     private let panel: NSPanel
     private let effectView: NSVisualEffectView
-    private let scrollView: NSScrollView
-    private let stackView: NSStackView
+    private let bodyContainer = NSView()
     private let footerLabel: NSTextField
 
-    // Right-side preview pane views
-    private let previewContainer: NSView
-    private let previewImageView: AspectFitImageView
-    private let placeholderStack: NSStackView
-    private let placeholderIconView: NSImageView
-    private let placeholderLabel: NSTextField
-    private let previewTitleLabel: NSTextField
-    private let previewMetaLabel: NSTextField
+    // Shared vertical list scrollView (reused in Vertical + Preview and Compact List)
+    private let listScrollView = NSScrollView()
+    private let listDocumentView = FlippedView()
+    private let listStackView = NSStackView()
 
-    private var rowViews: [SwitcherRowView] = []
+    // Right-side preview pane (used in Vertical + Preview)
+    private let dividerView = NSView()
+    private let rightPane = NSView()
+    private let previewContainer = NSView()
+    private let previewImageView = AspectFitImageView()
+    private let placeholderStack = NSStackView()
+    private let placeholderIconView = NSImageView()
+    private let placeholderLabel = NSTextField(wrappingLabelWithString: "")
+    private let previewTitleLabel = NSTextField(wrappingLabelWithString: "")
+    private let previewMetaLabel = NSTextField(labelWithString: "")
+
+    // Horizontal thumbnail grid scrollView (used in Horizontal Thumbnails)
+    private let gridScrollView = NSScrollView()
+    private let gridDocumentView = FlippedView()
+    private let gridRowsStack = NSStackView()
+
+    private var activeLayoutConstraints: [NSLayoutConstraint] = []
+    private var itemViews: [SwitcherItemView] = []
+    private var cardsByEntryID: [String: SwitcherThumbnailCardView] = [:]
+    private var currentLayout: SwitcherLayout = .verticalWithPreview
+
     private(set) var targetDisplay: DisplayInfo?
     var onSelectIndex: ((Int) -> Void)?
 
-    private static let listWidth: CGFloat = 310
-    private static let previewWidth: CGFloat = 340
+    // Layout constants
+    private static let verticalListWidth: CGFloat = 310
+    private static let compactListWidth: CGFloat = 440
+    private static let previewPaneWidth: CGFloat = 340
     private static let dividerWidth: CGFloat = 1
     private static let outerPadding: CGFloat = 14
     private static let paneGap: CGFloat = 14
     private static let rowHeight: CGFloat = 48
     private static let rowSpacing: CGFloat = 4
     private static let footerHeight: CGFloat = 26
-    private static let minHUDHeight: CGFloat = 290
-    private static let maxVisibleRows: Int = 8
+    private static let minVerticalPreviewHeight: CGFloat = 290
+    private static let maxVisibleListRows: Int = 8
 
-    private static var totalWidth: CGFloat {
-        outerPadding * 2 + listWidth + paneGap * 2 + dividerWidth + previewWidth
-    }
+    // Horizontal thumbnail grid constants
+    private static let cardWidth: CGFloat = 208
+    private static let cardHeight: CGFloat = 166
+    private static let cardSpacing: CGFloat = 10
 
     init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Self.totalWidth, height: Self.minHUDHeight),
+            contentRect: NSRect(x: 0, y: 0, width: 690, height: 320),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -158,33 +320,226 @@ final class SwitcherHUD {
         effectView.layer?.borderWidth = 1
         effectView.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
 
-        // Left pane: vertical window list
-        stackView = NSStackView()
-        stackView.orientation = .vertical
-        stackView.alignment = .leading
-        stackView.spacing = Self.rowSpacing
-        stackView.translatesAutoresizingMaskIntoConstraints = false
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        let documentView = FlippedView()
-        documentView.translatesAutoresizingMaskIntoConstraints = false
-        documentView.addSubview(stackView)
+        footerLabel = NSTextField(labelWithString: "← Left Half   ·   → Right Half   ·   F Fullscreen   ·   ⎋ Cancel")
+        footerLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        footerLabel.textColor = .secondaryLabelColor
+        footerLabel.alignment = .center
+        footerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.documentView = documentView
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        effectView.addSubview(bodyContainer)
+        effectView.addSubview(footerLabel)
 
-        // Vertical divider
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
-        divider.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            bodyContainer.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
+            bodyContainer.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
+            bodyContainer.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
+            bodyContainer.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -10),
 
-        // Right pane: preview card + metadata
-        previewContainer = NSView()
+            footerLabel.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
+            footerLabel.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
+            footerLabel.bottomAnchor.constraint(equalTo: effectView.bottomAnchor, constant: -10),
+            footerLabel.heightAnchor.constraint(equalToConstant: 16),
+        ])
+
+        configureListSubviews()
+        configurePreviewSubviews()
+        configureGridSubviews()
+
+        panel.contentView = effectView
+    }
+
+    func show(entries: [LiveWindowEntry], selectedIndex: Int, layout: SwitcherLayout) {
+        currentLayout = layout
+
+        let targetScreen = screenUnderMouse() ?? NSScreen.main ?? NSScreen.screens.first
+        let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        if let targetScreen {
+            let primaryHeight = DisplayProvider.primaryScreenHeight()
+            let axCenter = CoordinateConverter.cocoaToAX(
+                CGRect(x: targetScreen.frame.midX, y: targetScreen.frame.midY, width: 1, height: 1),
+                primaryScreenHeight: primaryHeight
+            ).origin
+            targetDisplay = DisplayProvider.display(containing: axCenter)
+        } else {
+            targetDisplay = nil
+        }
+
+        let hudSize: NSSize
+        switch layout {
+        case .verticalWithPreview:
+            installVerticalWithPreviewHierarchy()
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, rowWidth: Self.verticalListWidth)
+            let visibleRows = min(entries.count, Self.maxVisibleListRows)
+            let listHeight =
+                CGFloat(visibleRows) * Self.rowHeight
+                + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
+                + Self.outerPadding * 2
+                + Self.footerHeight
+            let totalWidth = Self.outerPadding * 2 + Self.verticalListWidth + Self.paneGap * 2 + Self.dividerWidth + Self.previewPaneWidth
+            hudSize = NSSize(
+                width: min(totalWidth, visibleFrame.width - 48),
+                height: min(max(Self.minVerticalPreviewHeight, listHeight), visibleFrame.height - 80)
+            )
+
+        case .compactList:
+            installCompactListHierarchy()
+            let listWidth = min(Self.compactListWidth, visibleFrame.width - 48 - Self.outerPadding * 2)
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, rowWidth: listWidth)
+            let visibleRows = min(entries.count, Self.maxVisibleListRows)
+            let listHeight =
+                CGFloat(visibleRows) * Self.rowHeight
+                + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
+                + Self.outerPadding * 2
+                + Self.footerHeight
+            hudSize = NSSize(
+                width: listWidth + Self.outerPadding * 2,
+                height: min(max(120, listHeight), visibleFrame.height - 80)
+            )
+
+        case .horizontalThumbnails:
+            installHorizontalGridHierarchy()
+            let maxHUDWidth = min(visibleFrame.width - 64, 1340)
+            let metrics = SwitcherGridMetrics.compute(
+                itemCount: entries.count,
+                maxAvailableWidth: maxHUDWidth,
+                cardWidth: Self.cardWidth,
+                spacing: Self.cardSpacing,
+                outerPadding: Self.outerPadding
+            )
+            rebuildGridCards(entries: entries, selectedIndex: selectedIndex, columns: metrics.columns)
+
+            let gridWidth =
+                CGFloat(metrics.columns) * Self.cardWidth
+                + CGFloat(max(0, metrics.columns - 1)) * Self.cardSpacing
+                + Self.outerPadding * 2
+            let gridHeight =
+                CGFloat(metrics.visibleRows) * Self.cardHeight
+                + CGFloat(max(0, metrics.visibleRows - 1)) * Self.cardSpacing
+                + Self.outerPadding * 2
+                + Self.footerHeight
+            hudSize = NSSize(
+                width: min(gridWidth, visibleFrame.width - 48),
+                height: min(gridHeight, visibleFrame.height - 80)
+            )
+        }
+
+        let hudRect = NSRect(
+            x: visibleFrame.midX - hudSize.width / 2,
+            y: visibleFrame.midY - hudSize.height / 2,
+            width: hudSize.width,
+            height: hudSize.height
+        )
+
+        panel.minSize = hudRect.size
+        panel.maxSize = hudRect.size
+        panel.setFrame(hudRect, display: true)
+        panel.orderFrontRegardless()
+        scrollItemIntoView(index: selectedIndex)
+    }
+
+    func updateSelection(selectedIndex: Int) {
+        for (index, itemView) in itemViews.enumerated() {
+            itemView.setSelected(index == selectedIndex)
+        }
+        scrollItemIntoView(index: selectedIndex)
+    }
+
+    /// Updates the right-side preview pane (used in `verticalWithPreview` mode).
+    func updateSidePreview(
+        for entry: LiveWindowEntry,
+        cgImage: CGImage?,
+        screenRecordingGranted: Bool
+    ) {
+        guard currentLayout == .verticalWithPreview else { return }
+
+        previewTitleLabel.stringValue = entry.item.displayTitle
+
+        var metaParts = [entry.item.appName]
+        if let frame = entry.frame {
+            metaParts.append("\(Int(frame.width))×\(Int(frame.height))")
+        }
+        if entry.item.isMinimized {
+            metaParts.append("Minimized")
+        } else if entry.item.isHidden {
+            metaParts.append("Hidden")
+        }
+        previewMetaLabel.stringValue = metaParts.joined(separator: " · ")
+
+        if let cgImage {
+            previewImageView.setCGImage(cgImage)
+            previewImageView.isHidden = false
+            placeholderStack.isHidden = true
+        } else {
+            previewImageView.setCGImage(nil)
+            previewImageView.isHidden = true
+            placeholderStack.isHidden = false
+            placeholderIconView.image = entry.icon ?? NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+            if !screenRecordingGranted {
+                placeholderLabel.stringValue = "Grant Screen Recording access in the menu bar for live previews"
+            } else if entry.item.isMinimized {
+                placeholderLabel.stringValue = "Window is minimized"
+            } else if entry.item.isHidden {
+                placeholderLabel.stringValue = "App is hidden"
+            } else {
+                placeholderLabel.stringValue = "Loading preview…"
+            }
+        }
+    }
+
+    /// Updates a single card's live thumbnail (used in `horizontalThumbnails` mode).
+    func updateGridThumbnail(forEntryID entryID: String, cgImage: CGImage?) {
+        guard currentLayout == .horizontalThumbnails else { return }
+        cardsByEntryID[entryID]?.setThumbnail(cgImage)
+    }
+
+    func hide() {
+        guard panel.isVisible else { return }
+        panel.orderOut(nil)
+    }
+
+    /// Returns `true` if `axPoint` (top-left AX coordinates) lies inside the visible HUD panel.
+    func contains(axPoint: CGPoint) -> Bool {
+        guard panel.isVisible else { return false }
+        let primaryHeight = DisplayProvider.primaryScreenHeight()
+        let hudAXFrame = CoordinateConverter.cocoaToAX(panel.frame, primaryScreenHeight: primaryHeight)
+        return hudAXFrame.contains(axPoint)
+    }
+
+    // MARK: - Subview Configuration
+
+    private func configureListSubviews() {
+        listStackView.orientation = .vertical
+        listStackView.alignment = .leading
+        listStackView.spacing = Self.rowSpacing
+        listStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        listDocumentView.translatesAutoresizingMaskIntoConstraints = false
+        listDocumentView.addSubview(listStackView)
+
+        listScrollView.drawsBackground = false
+        listScrollView.borderType = .noBorder
+        listScrollView.hasVerticalScroller = true
+        listScrollView.autohidesScrollers = true
+        listScrollView.documentView = listDocumentView
+        listScrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            listStackView.leadingAnchor.constraint(equalTo: listDocumentView.leadingAnchor),
+            listStackView.trailingAnchor.constraint(equalTo: listDocumentView.trailingAnchor),
+            listStackView.topAnchor.constraint(equalTo: listDocumentView.topAnchor),
+            listStackView.bottomAnchor.constraint(equalTo: listDocumentView.bottomAnchor),
+            listDocumentView.widthAnchor.constraint(equalTo: listScrollView.contentView.widthAnchor),
+        ])
+    }
+
+    private func configurePreviewSubviews() {
+        dividerView.wantsLayer = true
+        dividerView.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+
         previewContainer.wantsLayer = true
         previewContainer.layer?.cornerRadius = 12
         previewContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
@@ -193,10 +548,8 @@ final class SwitcherHUD {
         previewContainer.layer?.masksToBounds = true
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        previewImageView = AspectFitImageView()
         previewImageView.translatesAutoresizingMaskIntoConstraints = false
 
-        placeholderIconView = NSImageView()
         placeholderIconView.imageScaling = .scaleProportionallyUpOrDown
         placeholderIconView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -204,22 +557,21 @@ final class SwitcherHUD {
             placeholderIconView.heightAnchor.constraint(equalToConstant: 56),
         ])
 
-        placeholderLabel = NSTextField(wrappingLabelWithString: "")
         placeholderLabel.font = NSFont.systemFont(ofSize: 12)
         placeholderLabel.textColor = .secondaryLabelColor
         placeholderLabel.alignment = .center
         placeholderLabel.maximumNumberOfLines = 2
 
-        placeholderStack = NSStackView(views: [placeholderIconView, placeholderLabel])
         placeholderStack.orientation = .vertical
         placeholderStack.alignment = .centerX
         placeholderStack.spacing = 10
         placeholderStack.translatesAutoresizingMaskIntoConstraints = false
+        placeholderStack.addArrangedSubview(placeholderIconView)
+        placeholderStack.addArrangedSubview(placeholderLabel)
 
         previewContainer.addSubview(previewImageView)
         previewContainer.addSubview(placeholderStack)
 
-        previewTitleLabel = NSTextField(wrappingLabelWithString: "")
         previewTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         previewTitleLabel.textColor = .labelColor
         previewTitleLabel.lineBreakMode = .byTruncatingTail
@@ -227,50 +579,18 @@ final class SwitcherHUD {
         previewTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         previewTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        previewMetaLabel = NSTextField(labelWithString: "")
         previewMetaLabel.font = NSFont.systemFont(ofSize: 11.5)
         previewMetaLabel.textColor = .secondaryLabelColor
         previewMetaLabel.lineBreakMode = .byTruncatingTail
         previewMetaLabel.translatesAutoresizingMaskIntoConstraints = false
         previewMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let rightPane = NSView()
         rightPane.translatesAutoresizingMaskIntoConstraints = false
         rightPane.addSubview(previewContainer)
         rightPane.addSubview(previewTitleLabel)
         rightPane.addSubview(previewMetaLabel)
 
-        // Bottom footer bar
-        footerLabel = NSTextField(labelWithString: "← Left Half   ·   → Right Half   ·   F Fullscreen   ·   ⎋ Cancel")
-        footerLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        footerLabel.textColor = .secondaryLabelColor
-        footerLabel.alignment = .center
-        footerLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        effectView.addSubview(scrollView)
-        effectView.addSubview(divider)
-        effectView.addSubview(rightPane)
-        effectView.addSubview(footerLabel)
-
         NSLayoutConstraint.activate([
-            // Left list scrollView
-            scrollView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
-            scrollView.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
-            scrollView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -10),
-            scrollView.widthAnchor.constraint(equalToConstant: Self.listWidth),
-
-            // Divider
-            divider.leadingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: Self.paneGap),
-            divider.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
-            divider.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -10),
-            divider.widthAnchor.constraint(equalToConstant: Self.dividerWidth),
-
-            // Right preview pane
-            rightPane.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: Self.paneGap),
-            rightPane.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
-            rightPane.topAnchor.constraint(equalTo: effectView.topAnchor, constant: Self.outerPadding),
-            rightPane.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -10),
-
             previewContainer.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             previewContainer.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
             previewContainer.topAnchor.constraint(equalTo: rightPane.topAnchor),
@@ -293,134 +613,104 @@ final class SwitcherHUD {
             previewMetaLabel.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 2),
             previewMetaLabel.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -2),
             previewMetaLabel.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
-
-            // Footer
-            footerLabel.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: Self.outerPadding),
-            footerLabel.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -Self.outerPadding),
-            footerLabel.bottomAnchor.constraint(equalTo: effectView.bottomAnchor, constant: -10),
-            footerLabel.heightAnchor.constraint(equalToConstant: 16),
-
-            // Scroll document constraints
-            stackView.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: documentView.trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: documentView.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: documentView.bottomAnchor),
-            documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
         ])
-
-        panel.contentView = effectView
     }
 
-    func show(entries: [LiveWindowEntry], selectedIndex: Int) {
-        rebuildRows(entries: entries, selectedIndex: selectedIndex)
+    private func configureGridSubviews() {
+        gridRowsStack.orientation = .vertical
+        gridRowsStack.alignment = .leading
+        gridRowsStack.spacing = Self.cardSpacing
+        gridRowsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let visibleRows = min(entries.count, Self.maxVisibleRows)
-        let listContentHeight =
-            CGFloat(visibleRows) * Self.rowHeight
-            + CGFloat(max(0, visibleRows - 1)) * Self.rowSpacing
-            + Self.outerPadding * 2
-            + Self.footerHeight
+        gridDocumentView.translatesAutoresizingMaskIntoConstraints = false
+        gridDocumentView.addSubview(gridRowsStack)
 
-        let targetScreen = screenUnderMouse() ?? NSScreen.main ?? NSScreen.screens.first
-        let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        gridScrollView.drawsBackground = false
+        gridScrollView.borderType = .noBorder
+        gridScrollView.hasVerticalScroller = true
+        gridScrollView.autohidesScrollers = true
+        gridScrollView.documentView = gridDocumentView
+        gridScrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let hudHeight = min(max(Self.minHUDHeight, listContentHeight), visibleFrame.height - 80)
-        let hudWidth = min(Self.totalWidth, visibleFrame.width - 48)
-
-        // Remember the AX DisplayInfo for the screen hosting the HUD so place-from-switcher targets it directly.
-        if let targetScreen {
-            let primaryHeight = DisplayProvider.primaryScreenHeight()
-            let axCenter = CoordinateConverter.cocoaToAX(
-                CGRect(x: targetScreen.frame.midX, y: targetScreen.frame.midY, width: 1, height: 1),
-                primaryScreenHeight: primaryHeight
-            ).origin
-            targetDisplay = DisplayProvider.display(containing: axCenter)
-        } else {
-            targetDisplay = nil
-        }
-
-        let hudRect = NSRect(
-            x: visibleFrame.midX - hudWidth / 2,
-            y: visibleFrame.midY - hudHeight / 2,
-            width: hudWidth,
-            height: hudHeight
-        )
-
-        panel.minSize = hudRect.size
-        panel.maxSize = hudRect.size
-        panel.setFrame(hudRect, display: true)
-        panel.orderFrontRegardless()
-        scrollRowIntoView(index: selectedIndex)
+        NSLayoutConstraint.activate([
+            gridRowsStack.leadingAnchor.constraint(equalTo: gridDocumentView.leadingAnchor),
+            gridRowsStack.trailingAnchor.constraint(equalTo: gridDocumentView.trailingAnchor),
+            gridRowsStack.topAnchor.constraint(equalTo: gridDocumentView.topAnchor),
+            gridRowsStack.bottomAnchor.constraint(equalTo: gridDocumentView.bottomAnchor),
+            gridDocumentView.widthAnchor.constraint(equalTo: gridScrollView.contentView.widthAnchor),
+        ])
     }
 
-    func updateSelection(selectedIndex: Int) {
-        for (index, row) in rowViews.enumerated() {
-            row.setSelected(index == selectedIndex)
-        }
-        scrollRowIntoView(index: selectedIndex)
-    }
+    // MARK: - Layout Hierarchy Switching
 
-    /// Updates the right-side preview pane for the currently highlighted window.
-    func updatePreview(
-        for entry: LiveWindowEntry,
-        image: NSImage?,
-        screenRecordingGranted: Bool
-    ) {
-        previewTitleLabel.stringValue = entry.item.displayTitle
-
-        var metaParts = [entry.item.appName]
-        if let frame = entry.frame {
-            metaParts.append("\(Int(frame.width))×\(Int(frame.height))")
-        }
-        if entry.item.isMinimized {
-            metaParts.append("Minimized")
-        } else if entry.item.isHidden {
-            metaParts.append("Hidden")
-        }
-        previewMetaLabel.stringValue = metaParts.joined(separator: " · ")
-
-        if let image {
-            previewImageView.setImage(image)
-            previewImageView.isHidden = false
-            placeholderStack.isHidden = true
-        } else {
-            previewImageView.setImage(nil)
-            previewImageView.isHidden = true
-            placeholderStack.isHidden = false
-            placeholderIconView.image = entry.icon ?? NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
-            if !screenRecordingGranted {
-                placeholderLabel.stringValue = "Grant Screen Recording access in the menu bar for live previews"
-            } else if entry.item.isMinimized {
-                placeholderLabel.stringValue = "Window is minimized"
-            } else if entry.item.isHidden {
-                placeholderLabel.stringValue = "App is hidden"
-            } else {
-                placeholderLabel.stringValue = "Loading preview…"
-            }
+    private func clearBodyHierarchy() {
+        NSLayoutConstraint.deactivate(activeLayoutConstraints)
+        activeLayoutConstraints.removeAll()
+        for subview in bodyContainer.subviews {
+            subview.removeFromSuperview()
         }
     }
 
-    func hide() {
-        guard panel.isVisible else { return }
-        panel.orderOut(nil)
+    private func installVerticalWithPreviewHierarchy() {
+        clearBodyHierarchy()
+        bodyContainer.addSubview(listScrollView)
+        bodyContainer.addSubview(dividerView)
+        bodyContainer.addSubview(rightPane)
+
+        activeLayoutConstraints = [
+            listScrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            listScrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            listScrollView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+            listScrollView.widthAnchor.constraint(equalToConstant: Self.verticalListWidth),
+
+            dividerView.leadingAnchor.constraint(equalTo: listScrollView.trailingAnchor, constant: Self.paneGap),
+            dividerView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            dividerView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+            dividerView.widthAnchor.constraint(equalToConstant: Self.dividerWidth),
+
+            rightPane.leadingAnchor.constraint(equalTo: dividerView.trailingAnchor, constant: Self.paneGap),
+            rightPane.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            rightPane.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            rightPane.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(activeLayoutConstraints)
     }
 
-    /// Returns `true` if `axPoint` (top-left AX coordinates) lies inside the visible HUD panel.
-    func contains(axPoint: CGPoint) -> Bool {
-        guard panel.isVisible else { return false }
-        let primaryHeight = DisplayProvider.primaryScreenHeight()
-        let hudAXFrame = CoordinateConverter.cocoaToAX(panel.frame, primaryScreenHeight: primaryHeight)
-        return hudAXFrame.contains(axPoint)
+    private func installCompactListHierarchy() {
+        clearBodyHierarchy()
+        bodyContainer.addSubview(listScrollView)
+
+        activeLayoutConstraints = [
+            listScrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            listScrollView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            listScrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            listScrollView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(activeLayoutConstraints)
     }
 
-    // MARK: - Helpers
+    private func installHorizontalGridHierarchy() {
+        clearBodyHierarchy()
+        bodyContainer.addSubview(gridScrollView)
 
-    private func rebuildRows(entries: [LiveWindowEntry], selectedIndex: Int) {
-        for view in stackView.arrangedSubviews {
-            stackView.removeArrangedSubview(view)
+        activeLayoutConstraints = [
+            gridScrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            gridScrollView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            gridScrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            gridScrollView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(activeLayoutConstraints)
+    }
+
+    // MARK: - Populating Items
+
+    private func rebuildListRows(entries: [LiveWindowEntry], selectedIndex: Int, rowWidth: CGFloat) {
+        for view in listStackView.arrangedSubviews {
+            listStackView.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        rowViews.removeAll()
+        itemViews.removeAll()
+        cardsByEntryID.removeAll()
 
         for (index, entry) in entries.enumerated() {
             let row = SwitcherRowView(
@@ -431,16 +721,60 @@ final class SwitcherHUD {
                 }
             )
             row.translatesAutoresizingMaskIntoConstraints = false
-            row.widthAnchor.constraint(equalToConstant: Self.listWidth).isActive = true
-            stackView.addArrangedSubview(row)
-            rowViews.append(row)
+            row.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+            listStackView.addArrangedSubview(row)
+            itemViews.append(row)
         }
     }
 
-    private func scrollRowIntoView(index: Int) {
-        guard rowViews.indices.contains(index) else { return }
-        stackView.layoutSubtreeIfNeeded()
-        rowViews[index].scrollToVisible(rowViews[index].bounds)
+    private func rebuildGridCards(entries: [LiveWindowEntry], selectedIndex: Int, columns: Int) {
+        for view in gridRowsStack.arrangedSubviews {
+            gridRowsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        itemViews.removeAll()
+        cardsByEntryID.removeAll()
+
+        var index = 0
+        while index < entries.count {
+            let rowStack = NSStackView()
+            rowStack.orientation = .horizontal
+            rowStack.alignment = .top
+            rowStack.spacing = Self.cardSpacing
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+
+            let rowEnd = min(index + columns, entries.count)
+            for cardIndex in index..<rowEnd {
+                let entry = entries[cardIndex]
+                let card = SwitcherThumbnailCardView(
+                    entry: entry,
+                    isSelected: cardIndex == selectedIndex,
+                    width: Self.cardWidth,
+                    height: Self.cardHeight,
+                    onClick: { [weak self] in
+                        self?.onSelectIndex?(cardIndex)
+                    }
+                )
+                card.translatesAutoresizingMaskIntoConstraints = false
+                rowStack.addArrangedSubview(card)
+                itemViews.append(card)
+                cardsByEntryID[entry.item.id] = card
+            }
+
+            gridRowsStack.addArrangedSubview(rowStack)
+            index = rowEnd
+        }
+    }
+
+    private func scrollItemIntoView(index: Int) {
+        guard itemViews.indices.contains(index) else { return }
+        switch currentLayout {
+        case .verticalWithPreview, .compactList:
+            listStackView.layoutSubtreeIfNeeded()
+        case .horizontalThumbnails:
+            gridRowsStack.layoutSubtreeIfNeeded()
+        }
+        itemViews[index].scrollToVisible(itemViews[index].bounds)
     }
 
     private func screenUnderMouse() -> NSScreen? {
@@ -473,12 +807,7 @@ private final class AspectFitImageView: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
     }
 
-    func setImage(_ image: NSImage?) {
-        guard let image else {
-            layer?.contents = nil
-            return
-        }
-        var rect = CGRect(origin: .zero, size: image.size)
-        layer?.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    func setCGImage(_ cgImage: CGImage?) {
+        layer?.contents = cgImage
     }
 }

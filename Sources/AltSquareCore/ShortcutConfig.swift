@@ -92,17 +92,85 @@ public enum ThrowModifierPreset: String, CaseIterable, Codable, Sendable, Hashab
     }
 }
 
-/// Complete persisted shortcut configuration for altSquare.
+/// Selectable HUD layouts for the Opt+Tab window switcher.
+public enum SwitcherLayout: String, CaseIterable, Codable, Sendable, Hashable {
+    case verticalWithPreview
+    case horizontalThumbnails
+    case compactList
+
+    public var displayName: String {
+        switch self {
+        case .verticalWithPreview: "Vertical + Preview"
+        case .horizontalThumbnails: "Horizontal Thumbnails"
+        case .compactList: "Compact List"
+        }
+    }
+
+    public var usesThumbnails: Bool {
+        self != .compactList
+    }
+}
+
+/// Pure grid sizing calculator for the Horizontal Thumbnails switcher layout.
+public struct SwitcherGridMetrics: Equatable, Sendable {
+    public let columns: Int
+    public let totalRows: Int
+    public let visibleRows: Int
+
+    public init(columns: Int, totalRows: Int, visibleRows: Int) {
+        self.columns = columns
+        self.totalRows = totalRows
+        self.visibleRows = visibleRows
+    }
+
+    public static func compute(
+        itemCount: Int,
+        maxAvailableWidth: CGFloat,
+        cardWidth: CGFloat,
+        spacing: CGFloat,
+        outerPadding: CGFloat,
+        maxColumns: Int = 6,
+        maxVisibleRows: Int = 3
+    ) -> SwitcherGridMetrics {
+        guard itemCount > 0 else {
+            return SwitcherGridMetrics(columns: 1, totalRows: 1, visibleRows: 1)
+        }
+        let usableWidth = max(cardWidth, maxAvailableWidth - outerPadding * 2)
+        let fittingColumns = max(1, Int(floor((usableWidth + spacing) / (cardWidth + spacing))))
+        let columns = max(1, min(itemCount, min(maxColumns, fittingColumns)))
+        let totalRows = Int(ceil(Double(itemCount) / Double(columns)))
+        let visibleRows = min(totalRows, maxVisibleRows)
+        return SwitcherGridMetrics(columns: columns, totalRows: totalRows, visibleRows: visibleRows)
+    }
+}
+
+/// Complete persisted shortcut & switcher configuration for altSquare.
 public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var snapShortcuts: [SnapAction: KeyShortcut]
     public var throwModifier: ThrowModifierPreset
+    public var switcherLayout: SwitcherLayout
 
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
-        throwModifier: ThrowModifierPreset
+        throwModifier: ThrowModifierPreset,
+        switcherLayout: SwitcherLayout = .verticalWithPreview
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
+        self.switcherLayout = switcherLayout
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case snapShortcuts
+        case throwModifier
+        case switcherLayout
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        snapShortcuts = try container.decode([SnapAction: KeyShortcut].self, forKey: .snapShortcuts)
+        throwModifier = try container.decode(ThrowModifierPreset.self, forKey: .throwModifier)
+        switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .verticalWithPreview
     }
 
     public static let defaults = ShortcutBindings(
@@ -111,7 +179,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             .rightHalf: KeyShortcut(keyCode: KeyShortcut.rightArrowKeyCode, modifiers: [.command, .option]),
             .fullscreen: KeyShortcut(keyCode: KeyShortcut.returnKeyCode, modifiers: [.command, .option]),
         ],
-        throwModifier: .commandOption
+        throwModifier: .commandOption,
+        switcherLayout: .verticalWithPreview
     )
 
     public func shortcut(for action: SnapAction) -> KeyShortcut? {

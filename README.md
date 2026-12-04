@@ -25,7 +25,7 @@ To see console logs directly in your terminal while testing:
 
 ## Default Shortcuts, Window Throw & Switcher
 
-All snap shortcuts and the Window Throw modifier can be customized via **Menu Bar → Shortcuts…**.
+All snap shortcuts, the Window Throw modifier, and the Switcher HUD layout (**Vertical + Preview**, **Horizontal Thumbnails**, or **Compact List**) can be customized via the menu bar or **Shortcuts…**.
 
 | Action | Default Shortcut | Window Throw |
 | --- | --- | --- |

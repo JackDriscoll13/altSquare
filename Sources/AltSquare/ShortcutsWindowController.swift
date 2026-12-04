@@ -10,6 +10,7 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var recorderButtons: [SnapAction: NSButton] = [:]
     private var throwModifierPopup: NSPopUpButton?
+    private var switcherLayoutPopup: NSPopUpButton?
     private var hintLabel: NSTextField?
 
     private var recordingAction: SnapAction?
@@ -46,7 +47,7 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 390, height: 272),
+            contentRect: NSRect(x: 0, y: 0, width: 390, height: 310),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -80,6 +81,10 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
         let throwRow = makeThrowModifierRow()
         root.addArrangedSubview(throwRow)
         throwRow.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
+
+        let layoutRow = makeSwitcherLayoutRow()
+        root.addArrangedSubview(layoutRow)
+        layoutRow.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
 
         let hint = NSTextField(labelWithString: "Click a shortcut, then press a new key combo (Esc to cancel).")
         hint.font = NSFont.systemFont(ofSize: 11)
@@ -168,6 +173,31 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
         return row
     }
 
+    private func makeSwitcherLayoutRow() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12
+
+        let label = NSTextField(labelWithString: "Switcher HUD Layout")
+        label.font = NSFont.systemFont(ofSize: 13)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for layout in SwitcherLayout.allCases {
+            popup.addItem(withTitle: layout.displayName)
+            popup.lastItem?.representedObject = layout.rawValue
+        }
+        popup.target = self
+        popup.action = #selector(switcherLayoutChanged(_:))
+        popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        switcherLayoutPopup = popup
+
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(popup)
+        return row
+    }
+
     // MARK: - Recording Logic
 
     private func refreshUI() {
@@ -186,6 +216,13 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
         if let popup = throwModifierPopup {
             let currentRaw = shortcutStore.bindings.throwModifier.rawValue
             if let index = ThrowModifierPreset.allCases.firstIndex(where: { $0.rawValue == currentRaw }) {
+                popup.selectItem(at: index)
+            }
+        }
+
+        if let popup = switcherLayoutPopup {
+            let currentRaw = shortcutStore.bindings.switcherLayout.rawValue
+            if let index = SwitcherLayout.allCases.firstIndex(where: { $0.rawValue == currentRaw }) {
                 popup.selectItem(at: index)
             }
         }
@@ -273,6 +310,16 @@ final class ShortcutsWindowController: NSObject, NSWindowDelegate {
             return
         }
         shortcutStore.setThrowModifier(preset)
+        refreshUI()
+    }
+
+    @objc private func switcherLayoutChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let layout = SwitcherLayout(rawValue: raw)
+        else {
+            return
+        }
+        shortcutStore.setSwitcherLayout(layout)
         refreshUI()
     }
 

@@ -51,6 +51,11 @@ final class ShortcutStore {
         save()
     }
 
+    func setSwitcherLayout(_ layout: SwitcherLayout) {
+        bindings.switcherLayout = layout
+        save()
+    }
+
     func resetToDefaults() {
         bindings = .defaults
         save()
