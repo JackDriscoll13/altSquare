@@ -107,7 +107,7 @@ final class SwitcherHUD {
 
     // Right-side preview pane views
     private let previewContainer: NSView
-    private let previewImageView: NSImageView
+    private let previewImageView: AspectFitImageView
     private let placeholderStack: NSStackView
     private let placeholderIconView: NSImageView
     private let placeholderLabel: NSTextField
@@ -193,15 +193,8 @@ final class SwitcherHUD {
         previewContainer.layer?.masksToBounds = true
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        previewImageView = NSImageView()
-        previewImageView.imageScaling = .scaleProportionallyUpOrDown
-        previewImageView.imageAlignment = .alignCenter
+        previewImageView = AspectFitImageView()
         previewImageView.translatesAutoresizingMaskIntoConstraints = false
-        // Prevent large captured screenshots from pushing Auto Layout to expand the HUD panel.
-        previewImageView.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        previewImageView.setContentCompressionResistancePriority(.init(1), for: .vertical)
-        previewImageView.setContentHuggingPriority(.init(1), for: .horizontal)
-        previewImageView.setContentHuggingPriority(.init(1), for: .vertical)
 
         placeholderIconView = NSImageView()
         placeholderIconView.imageScaling = .scaleProportionallyUpOrDown
@@ -387,11 +380,11 @@ final class SwitcherHUD {
         previewMetaLabel.stringValue = metaParts.joined(separator: " · ")
 
         if let image {
-            previewImageView.image = image
+            previewImageView.setImage(image)
             previewImageView.isHidden = false
             placeholderStack.isHidden = true
         } else {
-            previewImageView.image = nil
+            previewImageView.setImage(nil)
             previewImageView.isHidden = true
             placeholderStack.isHidden = false
             placeholderIconView.image = entry.icon ?? NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
@@ -451,4 +444,33 @@ final class SwitcherHUD {
 /// Top-down flipped document view so `NSScrollView` anchors rows at the top of the HUD.
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// GPU-scaled aspect-fit image view with `noIntrinsicMetric` so screenshots never push Auto Layout to resize the HUD.
+private final class AspectFitImageView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.contentsGravity = .resizeAspect
+        layer?.masksToBounds = true
+        layer?.cornerRadius = 6
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+
+    func setImage(_ image: NSImage?) {
+        guard let image else {
+            layer?.contents = nil
+            return
+        }
+        var rect = CGRect(origin: .zero, size: image.size)
+        layer?.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
 }
