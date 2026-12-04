@@ -9,7 +9,7 @@ actor WindowThumbnailProvider {
     private var sessionWindowsByID: [UInt32: SCWindow] = [:]
 
     private let maxCacheEntries = 36
-    private let maxCaptureDimension: CGFloat = 960
+    private let maxCaptureDimension: CGFloat = 720
 
     /// Returns the most recently cached thumbnail for `windowID`, if available (instant, no capture).
     func cachedImage(for windowID: UInt32) -> CGImage? {

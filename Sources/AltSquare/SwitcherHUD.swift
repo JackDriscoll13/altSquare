@@ -118,16 +118,16 @@ final class SwitcherHUD {
     private(set) var targetDisplay: DisplayInfo?
     var onSelectIndex: ((Int) -> Void)?
 
-    private static let listWidth: CGFloat = 340
-    private static let previewWidth: CGFloat = 450
+    private static let listWidth: CGFloat = 310
+    private static let previewWidth: CGFloat = 340
     private static let dividerWidth: CGFloat = 1
     private static let outerPadding: CGFloat = 14
     private static let paneGap: CGFloat = 14
     private static let rowHeight: CGFloat = 48
     private static let rowSpacing: CGFloat = 4
     private static let footerHeight: CGFloat = 26
-    private static let minHUDHeight: CGFloat = 360
-    private static let maxVisibleRows: Int = 9
+    private static let minHUDHeight: CGFloat = 290
+    private static let maxVisibleRows: Int = 8
 
     private static var totalWidth: CGFloat {
         outerPadding * 2 + listWidth + paneGap * 2 + dividerWidth + previewWidth
@@ -197,6 +197,11 @@ final class SwitcherHUD {
         previewImageView.imageScaling = .scaleProportionallyUpOrDown
         previewImageView.imageAlignment = .alignCenter
         previewImageView.translatesAutoresizingMaskIntoConstraints = false
+        // Prevent large captured screenshots from pushing Auto Layout to expand the HUD panel.
+        previewImageView.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        previewImageView.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        previewImageView.setContentHuggingPriority(.init(1), for: .horizontal)
+        previewImageView.setContentHuggingPriority(.init(1), for: .vertical)
 
         placeholderIconView = NSImageView()
         placeholderIconView.imageScaling = .scaleProportionallyUpOrDown
@@ -222,17 +227,19 @@ final class SwitcherHUD {
         previewContainer.addSubview(placeholderStack)
 
         previewTitleLabel = NSTextField(wrappingLabelWithString: "")
-        previewTitleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        previewTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         previewTitleLabel.textColor = .labelColor
         previewTitleLabel.lineBreakMode = .byTruncatingTail
         previewTitleLabel.maximumNumberOfLines = 2
         previewTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         previewMetaLabel = NSTextField(labelWithString: "")
         previewMetaLabel.font = NSFont.systemFont(ofSize: 11.5)
         previewMetaLabel.textColor = .secondaryLabelColor
         previewMetaLabel.lineBreakMode = .byTruncatingTail
         previewMetaLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let rightPane = NSView()
         rightPane.translatesAutoresizingMaskIntoConstraints = false
@@ -346,6 +353,8 @@ final class SwitcherHUD {
             height: hudHeight
         )
 
+        panel.minSize = hudRect.size
+        panel.maxSize = hudRect.size
         panel.setFrame(hudRect, display: true)
         panel.orderFrontRegardless()
         scrollRowIntoView(index: selectedIndex)
