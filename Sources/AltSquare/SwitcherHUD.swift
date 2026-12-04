@@ -500,11 +500,16 @@ final class SwitcherHUD {
         panel.orderOut(nil)
     }
 
+    /// Returns the HUD's current frame in AX top-left coordinates when visible, or `nil` when hidden.
+    var currentAXFrame: CGRect? {
+        guard panel.isVisible else { return nil }
+        let primaryHeight = DisplayProvider.primaryScreenHeight()
+        return CoordinateConverter.cocoaToAX(panel.frame, primaryScreenHeight: primaryHeight)
+    }
+
     /// Returns `true` if `axPoint` (top-left AX coordinates) lies inside the visible HUD panel.
     func contains(axPoint: CGPoint) -> Bool {
-        guard panel.isVisible else { return false }
-        let primaryHeight = DisplayProvider.primaryScreenHeight()
-        let hudAXFrame = CoordinateConverter.cocoaToAX(panel.frame, primaryScreenHeight: primaryHeight)
+        guard let hudAXFrame = currentAXFrame else { return false }
         return hudAXFrame.contains(axPoint)
     }
 

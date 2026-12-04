@@ -30,6 +30,23 @@ else
     BIN_PATH="$(swift build -c "${BUILD_CONFIG}" --show-bin-path)/${APP_NAME}"
 fi
 
+BIN_PATH="${BIN_PATH}"
+
+# Always quit any running AltSquare cleanly before replacing the .app bundle on disk,
+# so a live CGEventTap binary is never overwritten underneath macOS.
+if pgrep -x "${APP_NAME}" >/dev/null 2>&1; then
+    echo "Stopping running ${APP_NAME}..."
+    pkill -x "${APP_NAME}" || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -x "${APP_NAME}" >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    if pgrep -x "${APP_NAME}" >/dev/null 2>&1; then
+        pkill -9 -x "${APP_NAME}" || true
+        sleep 0.1
+    fi
+fi
+
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 

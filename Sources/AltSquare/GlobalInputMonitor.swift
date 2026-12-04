@@ -2,13 +2,318 @@ import AltSquareCore
 import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
+import os
 
-/// Single `CGEventTap` handling customizable snap shortcuts, live-drag Window Throw, and Opt+Tab switching.
+private enum TapDispatchEvent: Sendable {
+    case switcherOpenOrStep(backwards: Bool)
+    case switcherStepForward
+    case switcherStepBackward
+    case switcherCommit(SnapAction?)
+    case switcherCancel
+    case snapAction(SnapAction)
+    case throwBegin(CGPoint)
+    case throwDrag(CGPoint)
+    case throwEnd(CGPoint)
+    case throwCancel
+    case tapCircuitBreakerTripped
+}
+
+private struct TapSharedState: Sendable {
+    var isRecordingShortcut = false
+    var isSwitcherActive = false
+    var isThrowArmed = false
+    var bindings: ShortcutBindings
+    var hudAXFrame: CGRect?
+    var displayVisibleFrames: [CGRect]
+    var recentTimeouts: [CFAbsoluteTime] = []
+}
+
+/// Runs `CGEventTap` on its own dedicated high-priority background thread with a private `CFRunLoop`.
 ///
-/// Safety invariant: the `CGEventTap` callback MUST return in microseconds without making any
-/// synchronous `AXUIElement` IPC or heavy AppKit calls, so WindowServer can never deadlock waiting
-/// on a busy/hung target app. All AX and UI work is dispatched asynchronously onto `DispatchQueue.main`
-/// in FIFO order.
+/// Because this thread NEVER touches AppKit, `@MainActor`, `AXUIElement`, or `ScreenCaptureKit`,
+/// it is structurally impossible for main-thread work or a hung third-party app to freeze macOS input.
+private final class EventTapWorker: @unchecked Sendable {
+    private struct Handles: @unchecked Sendable {
+        var tap: CFMachPort?
+        var runLoop: CFRunLoop?
+        var runLoopSource: CFRunLoopSource?
+    }
+
+    private let stateLock: OSAllocatedUnfairLock<TapSharedState>
+    private let handlesLock = OSAllocatedUnfairLock<Handles>(initialState: Handles())
+    private let onEvent: @Sendable (TapDispatchEvent) -> Void
+    private var thread: Thread?
+
+    init(initialState: TapSharedState, onEvent: @escaping @Sendable (TapDispatchEvent) -> Void) {
+        self.stateLock = OSAllocatedUnfairLock(initialState: initialState)
+        self.onEvent = onEvent
+    }
+
+    var isRunning: Bool {
+        handlesLock.withLock { $0.tap != nil }
+    }
+
+    func updateState(_ mutate: @Sendable (inout TapSharedState) -> Void) {
+        stateLock.withLock(mutate)
+    }
+
+    func start() -> Bool {
+        if isRunning { return true }
+
+        let ready = DispatchSemaphore(value: 0)
+        let startedBox = OSAllocatedUnfairLock(initialState: false)
+
+        let workerThread = Thread { [weak self] in
+            guard let self else {
+                ready.signal()
+                return
+            }
+
+            let eventMask: CGEventMask =
+                (1 << CGEventType.leftMouseDown.rawValue)
+                | (1 << CGEventType.leftMouseDragged.rawValue)
+                | (1 << CGEventType.leftMouseUp.rawValue)
+                | (1 << CGEventType.keyDown.rawValue)
+                | (1 << CGEventType.flagsChanged.rawValue)
+
+            let userInfo = Unmanaged.passUnretained(self).toOpaque()
+            let callback: CGEventTapCallBack = { _, type, event, userInfo in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+                let worker = Unmanaged<EventTapWorker>.fromOpaque(userInfo).takeUnretainedValue()
+                let shouldSwallow = worker.handleTapEvent(type: type, event: event)
+                return shouldSwallow ? nil : Unmanaged.passUnretained(event)
+            }
+
+            guard let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: eventMask,
+                callback: callback,
+                userInfo: userInfo
+            ) else {
+                ready.signal()
+                return
+            }
+
+            let runLoop = CFRunLoopGetCurrent()
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            CFRunLoopAddSource(runLoop, source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+
+            let activeHandles = Handles(tap: tap, runLoop: runLoop, runLoopSource: source)
+            self.handlesLock.withLock { handles in
+                handles = activeHandles
+            }
+            startedBox.withLock { $0 = true }
+            ready.signal()
+
+            CFRunLoopRun()
+
+            // Clean up resources on the tap thread when the run loop exits.
+            self.handlesLock.withLock { handles in
+                if let tap = handles.tap {
+                    CGEvent.tapEnable(tap: tap, enable: false)
+                    CFMachPortInvalidate(tap)
+                }
+                if let source = handles.runLoopSource, let loop = handles.runLoop {
+                    CFRunLoopRemoveSource(loop, source, .commonModes)
+                }
+                handles.tap = nil
+                handles.runLoop = nil
+                handles.runLoopSource = nil
+            }
+        }
+
+        workerThread.name = "com.altsquare.eventtap"
+        workerThread.qualityOfService = .userInteractive
+        thread = workerThread
+        workerThread.start()
+
+        _ = ready.wait(timeout: .now() + 2.0)
+        let started = startedBox.withLock { $0 }
+        if !started {
+            thread = nil
+        }
+        return started
+    }
+
+    func stop() {
+        let handles = handlesLock.withLock { handles -> Handles in
+            if let tap = handles.tap {
+                CGEvent.tapEnable(tap: tap, enable: false)
+            }
+            return handles
+        }
+        if let runLoop = handles.runLoop {
+            CFRunLoopStop(runLoop)
+        }
+        thread = nil
+    }
+
+    // MARK: - Background Thread Callback (Microsecond-Fast, Zero IPC, Zero AppKit)
+
+    private func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            return handleTapDisabled(type: type)
+        }
+
+        let modifiers = ModifierFlags(cgEventFlags: event.flags)
+        let location = event.location
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        let (swallow, dispatchEvent): (Bool, TapDispatchEvent?) = stateLock.withLock { state in
+            switch type {
+            case .flagsChanged:
+                if state.isSwitcherActive && !modifiers.contains(.option) {
+                    state.isSwitcherActive = false
+                    state.hudAXFrame = nil
+                    return (false, .switcherCommit(nil))
+                }
+                return (false, nil)
+
+            case .keyDown:
+                guard !state.isRecordingShortcut else { return (false, nil) }
+                guard keyCode >= 0, keyCode <= Int64(UInt16.max) else { return (false, nil) }
+                let code = UInt16(keyCode)
+
+                if code == UInt16(kVK_Escape) {
+                    if state.isSwitcherActive {
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (true, .switcherCancel)
+                    }
+                    if state.isThrowArmed {
+                        state.isThrowArmed = false
+                        return (true, .throwCancel)
+                    }
+                }
+
+                if state.isSwitcherActive {
+                    switch Int(code) {
+                    case kVK_Tab:
+                        return (true, .switcherOpenOrStep(backwards: modifiers.contains(.shift)))
+                    case kVK_DownArrow:
+                        return (true, .switcherStepForward)
+                    case kVK_UpArrow:
+                        return (true, .switcherStepBackward)
+                    case kVK_LeftArrow:
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (true, .switcherCommit(.leftHalf))
+                    case kVK_RightArrow:
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (true, .switcherCommit(.rightHalf))
+                    case kVK_ANSI_F:
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (true, .switcherCommit(.fullscreen))
+                    case kVK_Return, kVK_ANSI_KeypadEnter:
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (true, .switcherCommit(nil))
+                    default:
+                        return (false, nil)
+                    }
+                }
+
+                if code == UInt16(kVK_Tab) && (modifiers == [.option] || modifiers == [.option, .shift]) {
+                    if !isAutorepeat {
+                        state.isSwitcherActive = true
+                        return (true, .switcherOpenOrStep(backwards: modifiers.contains(.shift)))
+                    }
+                    return (true, nil)
+                }
+
+                if let action = state.bindings.action(matching: code, modifiers: modifiers) {
+                    return (true, isAutorepeat ? nil : .snapAction(action))
+                }
+                return (false, nil)
+
+            case .leftMouseDown:
+                // Safety: recover immediately if a previous throw missed mouseUp.
+                if state.isThrowArmed {
+                    state.isThrowArmed = false
+                    return (false, .throwCancel)
+                }
+
+                // Clicking outside the visible HUD dismisses it and passes the click straight through.
+                if state.isSwitcherActive {
+                    let insideHUD = state.hudAXFrame?.contains(location) ?? false
+                    if !insideHUD {
+                        state.isSwitcherActive = false
+                        state.hudAXFrame = nil
+                        return (false, .switcherCancel)
+                    }
+                    return (false, nil)
+                }
+
+                guard !state.isRecordingShortcut else { return (false, nil) }
+                guard modifiers == state.bindings.throwModifier.modifiers else { return (false, nil) }
+
+                // Never intercept clicks outside any display's usable visible area (menu bar / Dock).
+                if !state.displayVisibleFrames.isEmpty,
+                   !state.displayVisibleFrames.contains(where: { $0.contains(location) }) {
+                    return (false, nil)
+                }
+
+                state.isThrowArmed = true
+                return (true, .throwBegin(location))
+
+            case .leftMouseDragged:
+                guard state.isThrowArmed else { return (false, nil) }
+                return (true, .throwDrag(location))
+
+            case .leftMouseUp:
+                guard state.isThrowArmed else { return (false, nil) }
+                state.isThrowArmed = false
+                return (true, .throwEnd(location))
+
+            default:
+                return (false, nil)
+            }
+        }
+
+        if let dispatchEvent {
+            onEvent(dispatchEvent)
+        }
+        return swallow
+    }
+
+    private func handleTapDisabled(type: CGEventType) -> Bool {
+        let shouldTripBreaker: Bool = stateLock.withLock { state in
+            state.isThrowArmed = false
+            state.isSwitcherActive = false
+            state.hudAXFrame = nil
+
+            guard type == .tapDisabledByTimeout else { return false }
+            let now = CFAbsoluteTimeGetCurrent()
+            state.recentTimeouts = state.recentTimeouts.filter { now - $0 < 5.0 }
+            state.recentTimeouts.append(now)
+            return state.recentTimeouts.count >= 3
+        }
+
+        if shouldTripBreaker {
+            onEvent(.tapCircuitBreakerTripped)
+            stop()
+            return false
+        }
+
+        handlesLock.withLock { handles in
+            if let tap = handles.tap {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+        }
+        onEvent(.throwCancel)
+        onEvent(.switcherCancel)
+        return false
+    }
+}
+
+/// Main-actor coordinator owning the dedicated background `EventTapWorker` and executing
+/// all AppKit / `AXUIElement` actions asynchronously off the event-tap path.
 @MainActor
 final class GlobalInputMonitor {
     private struct ActiveThrow {
@@ -24,26 +329,23 @@ final class GlobalInputMonitor {
     private let switcherController: WindowSwitcherController
     private let previewOverlay = SnapPreviewOverlay()
 
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    private var worker: EventTapWorker?
+    private var screenObserver: NSObjectProtocol?
 
-    // Fast in-memory flags read synchronously inside the CGEventTap callback.
-    private var isSwitcherActive = false
-    private var isThrowArmed = false
-
-    // Async throw state mutated only on dispatched main-queue blocks.
     private var activeThrow: ActiveThrow?
     private var pendingDragLocation: CGPoint?
     private var isDragUpdateScheduled = false
 
-    // Circuit-breaker: if macOS repeatedly disables our tap for timeout, stop re-enabling it.
-    private var recentTimeoutDates: [Date] = []
-
     /// Set to `true` while the Shortcuts window is recording a new key combo so events pass through.
-    var isRecordingShortcut = false
+    var isRecordingShortcut = false {
+        didSet {
+            let value = isRecordingShortcut
+            worker?.updateState { $0.isRecordingShortcut = value }
+        }
+    }
 
     var isRunning: Bool {
-        eventTap != nil
+        worker?.isRunning ?? false
     }
 
     init(
@@ -55,204 +357,108 @@ final class GlobalInputMonitor {
         self.shortcutStore = shortcutStore
         self.switcherController = switcherController
 
-        self.switcherController.onVisibilityChanged = { [weak self] visible in
-            self?.isSwitcherActive = visible
+        self.switcherController.onHUDStateChanged = { [weak self] visible, axFrame in
+            self?.worker?.updateState { state in
+                state.isSwitcherActive = visible
+                state.hudAXFrame = axFrame
+            }
+        }
+
+        self.shortcutStore.onChange = { [weak self] in
+            guard let self else { return }
+            let updated = self.shortcutStore.bindings
+            self.worker?.updateState { $0.bindings = updated }
+        }
+
+        self.screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshCachedDisplays()
+            }
         }
     }
 
-    /// Starts the `CGEventTap` if Accessibility is granted and the tap isn't already active.
+    /// Starts the dedicated background `CGEventTap` thread if Accessibility is granted.
     @discardableResult
     func startIfNeeded() -> Bool {
-        guard eventTap == nil else { return true }
+        if let worker, worker.isRunning { return true }
         guard Permissions.isAccessibilityGranted else { return false }
 
-        let eventMask: CGEventMask =
-            (1 << CGEventType.leftMouseDown.rawValue)
-            | (1 << CGEventType.leftMouseDragged.rawValue)
-            | (1 << CGEventType.leftMouseUp.rawValue)
-            | (1 << CGEventType.keyDown.rawValue)
-            | (1 << CGEventType.flagsChanged.rawValue)
+        let initialState = TapSharedState(
+            isRecordingShortcut: isRecordingShortcut,
+            isSwitcherActive: switcherController.isVisible,
+            isThrowArmed: false,
+            bindings: shortcutStore.bindings,
+            hudAXFrame: nil,
+            displayVisibleFrames: DisplayProvider.currentDisplays().map(\.visibleFrame)
+        )
 
-        let userInfo = Unmanaged.passUnretained(self).toOpaque()
-        let callback: CGEventTapCallBack = { _, type, event, userInfo in
-            guard let userInfo else { return Unmanaged.passUnretained(event) }
-            let monitor = Unmanaged<GlobalInputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-            let flags = event.flags
-            let location = event.location
-            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-            let shouldSwallow = MainActor.assumeIsolated {
-                monitor.handleEvent(
-                    type: type,
-                    flags: flags,
-                    location: location,
-                    keyCode: keyCode,
-                    isAutorepeat: isAutorepeat
-                )
+        let newWorker = EventTapWorker(initialState: initialState) { [weak self] event in
+            DispatchQueue.main.async { [weak self] in
+                self?.handleDispatchedEvent(event)
             }
-            return shouldSwallow ? nil : Unmanaged.passUnretained(event)
         }
 
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: eventMask,
-            callback: callback,
-            userInfo: userInfo
-        ) else {
-            print("[altSquare] Failed to create CGEventTap.")
+        guard newWorker.start() else {
+            print("[altSquare] Failed to start background CGEventTap.")
             fflush(stdout)
             return false
         }
 
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        eventTap = tap
-        runLoopSource = source
-        recentTimeoutDates.removeAll()
-
-        print("[altSquare] Global input monitor active (non-blocking CGEventTap).")
+        worker = newWorker
+        print("[altSquare] Dedicated background CGEventTap active.")
         fflush(stdout)
         return true
     }
 
     func stop() {
-        isThrowArmed = false
-        isSwitcherActive = false
         cancelActiveThrow()
         switcherController.cancel()
+        worker?.stop()
+        worker = nil
 
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-            eventTap = nil
-        }
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            runLoopSource = nil
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
         }
     }
 
-    // MARK: - Synchronous CGEventTap Handler (Microsecond-Fast, Zero IPC)
+    private func refreshCachedDisplays() {
+        let frames = DisplayProvider.currentDisplays().map(\.visibleFrame)
+        worker?.updateState { $0.displayVisibleFrames = frames }
+    }
 
-    /// Returns `true` to swallow the event, `false` to pass it through unchanged.
-    private func handleEvent(
-        type: CGEventType,
-        flags: CGEventFlags,
-        location: CGPoint,
-        keyCode: Int64,
-        isAutorepeat: Bool
-    ) -> Bool {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            handleTapDisabled(type: type)
-            return false
-        }
+    // MARK: - Main-Actor Execution of Dispatched Events
 
-        let modifiers = ModifierFlags(cgEventFlags: flags)
+    private func handleDispatchedEvent(_ event: TapDispatchEvent) {
+        switch event {
+        case let .switcherOpenOrStep(backwards):
+            switcherController.handleTab(backwards: backwards)
 
-        switch type {
-        case .flagsChanged:
-            if isSwitcherActive && !modifiers.contains(.option) {
-                isSwitcherActive = false
-                DispatchQueue.main.async { [weak self] in
-                    self?.switcherController.commitCurrent()
-                }
-            }
-            return false
+        case .switcherStepForward:
+            switcherController.stepForward()
 
-        case .keyDown:
-            guard !isRecordingShortcut else { return false }
-            guard keyCode >= 0, keyCode <= Int64(UInt16.max) else { return false }
-            let code = UInt16(keyCode)
+        case .switcherStepBackward:
+            switcherController.stepBackward()
 
-            // Escape always cancels any active throw or switcher state as an emergency escape hatch.
-            if code == UInt16(kVK_Escape) {
-                if isSwitcherActive {
-                    isSwitcherActive = false
-                    DispatchQueue.main.async { [weak self] in
-                        self?.switcherController.cancel()
-                    }
-                    return true
-                }
-                if isThrowArmed {
-                    isThrowArmed = false
-                    DispatchQueue.main.async { [weak self] in
-                        self?.cancelActiveThrow()
-                    }
-                    return true
-                }
-            }
+        case let .switcherCommit(snapAction):
+            switcherController.commitCurrent(snappingTo: snapAction)
 
-            // 1. Active switcher HUD navigation.
-            if isSwitcherActive {
-                return handleSwitcherKeyDown(keyCode: code, modifiers: modifiers)
-            }
+        case .switcherCancel:
+            switcherController.cancel()
 
-            // 2. Open switcher on Opt+Tab / Opt+Shift+Tab.
-            if code == UInt16(kVK_Tab) && (modifiers == [.option] || modifiers == [.option, .shift]) {
-                if !isAutorepeat {
-                    isSwitcherActive = true
-                    let backwards = modifiers.contains(.shift)
-                    DispatchQueue.main.async { [weak self] in
-                        self?.switcherController.handleTab(backwards: backwards)
-                    }
-                }
-                return true
-            }
+        case let .snapAction(action):
+            print("[altSquare] Hotkey fired: \(action.displayName)")
+            fflush(stdout)
+            windowController.perform(action)
 
-            // 3. Snap shortcuts.
-            if let action = shortcutStore.bindings.action(matching: code, modifiers: modifiers) {
-                if !isAutorepeat {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.windowController.perform(action)
-                    }
-                }
-                return true
-            }
-            return false
+        case let .throwBegin(location):
+            beginThrow(at: location)
 
-        case .leftMouseDown:
-            // Safety recovery: if a previous throw somehow missed mouseUp, reset immediately so clicks never lock.
-            if isThrowArmed {
-                isThrowArmed = false
-                DispatchQueue.main.async { [weak self] in
-                    self?.cancelActiveThrow()
-                }
-            }
-
-            // Clicking outside the visible switcher HUD dismisses it and passes the click straight through.
-            if isSwitcherActive {
-                if !switcherController.contains(axPoint: location) {
-                    isSwitcherActive = false
-                    DispatchQueue.main.async { [weak self] in
-                        self?.switcherController.cancel()
-                    }
-                }
-                return false
-            }
-
-            guard !isRecordingShortcut else { return false }
-            guard modifiers == shortcutStore.bindings.throwModifier.modifiers else {
-                return false
-            }
-
-            // Never intercept menu-bar or Dock clicks on any display.
-            if let display = DisplayProvider.display(containing: location),
-               !display.visibleFrame.contains(location) {
-                return false
-            }
-
-            isThrowArmed = true
-            DispatchQueue.main.async { [weak self] in
-                self?.beginThrowAsync(at: location)
-            }
-            return true
-
-        case .leftMouseDragged:
-            guard isThrowArmed else { return false }
+        case let .throwDrag(location):
             pendingDragLocation = location
             if !isDragUpdateScheduled {
                 isDragUpdateScheduled = true
@@ -260,108 +466,31 @@ final class GlobalInputMonitor {
                     self?.processCoalescedDrag()
                 }
             }
-            return true
 
-        case .leftMouseUp:
-            guard isThrowArmed else { return false }
-            isThrowArmed = false
+        case let .throwEnd(location):
             pendingDragLocation = nil
-            DispatchQueue.main.async { [weak self] in
-                self?.endThrowAsync(at: location)
-            }
-            return true
+            endThrow(at: location)
 
-        default:
-            return false
+        case .throwCancel:
+            cancelActiveThrow()
+
+        case .tapCircuitBreakerTripped:
+            print("[altSquare] CGEventTap circuit breaker tripped — stopped tap to protect macOS responsiveness.")
+            fflush(stdout)
+            cancelActiveThrow()
+            switcherController.cancel()
+            worker = nil
         }
     }
 
-    private func handleSwitcherKeyDown(keyCode: UInt16, modifiers: ModifierFlags) -> Bool {
-        switch Int(keyCode) {
-        case kVK_Tab:
-            let backwards = modifiers.contains(.shift)
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.handleTab(backwards: backwards)
-            }
-            return true
-        case kVK_DownArrow:
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.stepForward()
-            }
-            return true
-        case kVK_UpArrow:
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.stepBackward()
-            }
-            return true
-        case kVK_LeftArrow:
-            isSwitcherActive = false
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.commitCurrent(snappingTo: .leftHalf)
-            }
-            return true
-        case kVK_RightArrow:
-            isSwitcherActive = false
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.commitCurrent(snappingTo: .rightHalf)
-            }
-            return true
-        case kVK_ANSI_F:
-            isSwitcherActive = false
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.commitCurrent(snappingTo: .fullscreen)
-            }
-            return true
-        case kVK_Return, kVK_ANSI_KeypadEnter:
-            isSwitcherActive = false
-            DispatchQueue.main.async { [weak self] in
-                self?.switcherController.commitCurrent()
-            }
-            return true
-        default:
-            return false
-        }
-    }
+    // MARK: - Window Throw Execution
 
-    // MARK: - Tap Timeout Circuit-Breaker
-
-    private func handleTapDisabled(type: CGEventType) {
-        isThrowArmed = false
-        isSwitcherActive = false
-        DispatchQueue.main.async { [weak self] in
-            self?.cancelActiveThrow()
-            self?.switcherController.cancel()
-        }
-
-        if type == .tapDisabledByTimeout {
-            let now = Date()
-            recentTimeoutDates = recentTimeoutDates.filter { now.timeIntervalSince($0) < 5.0 }
-            recentTimeoutDates.append(now)
-
-            if recentTimeoutDates.count >= 3 {
-                print("[altSquare] CGEventTap timed out repeatedly — disabling tap to keep macOS responsive.")
-                fflush(stdout)
-                stop()
-                return
-            }
-        }
-
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
-    }
-
-    // MARK: - Async Window Throw Execution (Off the CGEventTap Path)
-
-    private func beginThrowAsync(at location: CGPoint) {
-        // If mouse was already released before this async block ran, do nothing.
-        guard isThrowArmed else { return }
-
+    private func beginThrow(at location: CGPoint) {
         guard let captured = windowController.window(at: location),
               let initialFrame = windowController.frame(of: captured),
               let display = DisplayProvider.display(containing: location)
         else {
-            isThrowArmed = false
+            worker?.updateState { $0.isThrowArmed = false }
             return
         }
 
@@ -379,17 +508,15 @@ final class GlobalInputMonitor {
 
     private func processCoalescedDrag() {
         isDragUpdateScheduled = false
-        guard isThrowArmed,
-              var throwState = activeThrow,
+        guard var throwState = activeThrow,
               let location = pendingDragLocation
         else {
             return
         }
 
-        // Extra safety: if the left mouse button is no longer physically down, end the throw cleanly.
         if (NSEvent.pressedMouseButtons & 1) == 0 {
-            isThrowArmed = false
-            endThrowAsync(at: location)
+            worker?.updateState { $0.isThrowArmed = false }
+            endThrow(at: location)
             return
         }
 
@@ -414,7 +541,7 @@ final class GlobalInputMonitor {
         }
     }
 
-    private func endThrowAsync(at location: CGPoint) {
+    private func endThrow(at location: CGPoint) {
         guard let throwState = activeThrow else {
             previewOverlay.hide()
             return

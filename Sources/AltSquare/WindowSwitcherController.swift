@@ -22,12 +22,8 @@ final class WindowSwitcherController {
         state.isVisible
     }
 
-    /// Notifies `GlobalInputMonitor` whenever the HUD closes asynchronously (e.g. via mouse click or empty list).
-    var onVisibilityChanged: ((Bool) -> Void)?
-
-    func contains(axPoint: CGPoint) -> Bool {
-        hud.contains(axPoint: axPoint)
-    }
+    /// Notifies `GlobalInputMonitor` whenever the HUD visibility or AX bounds change.
+    var onHUDStateChanged: ((Bool, CGRect?) -> Void)?
 
     init(
         registry: WindowRegistry,
@@ -47,20 +43,20 @@ final class WindowSwitcherController {
         if !state.isVisible {
             let discovered = registry.listWindows()
             guard !discovered.isEmpty else {
-                onVisibilityChanged?(false)
+                onHUDStateChanged?(false, nil)
                 return
             }
 
             entries = discovered
             let items = discovered.map(\.item)
             guard state.open(with: items, backwards: backwards) else {
-                onVisibilityChanged?(false)
+                onHUDStateChanged?(false, nil)
                 return
             }
 
             activeLayout = shortcutStore.bindings.switcherLayout
             hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout)
-            onVisibilityChanged?(true)
+            onHUDStateChanged?(true, hud.currentAXFrame)
             startThumbnailsForSession()
         } else {
             if backwards {
@@ -103,7 +99,7 @@ final class WindowSwitcherController {
         let targetDisplay = hud.targetDisplay
         entries = []
         hud.hide()
-        onVisibilityChanged?(false)
+        onHUDStateChanged?(false, nil)
 
         guard let chosen, let entry = snapshot.first(where: { $0.item.id == chosen.id }) else {
             return
@@ -154,17 +150,17 @@ final class WindowSwitcherController {
 
     func cancel() {
         guard state.isVisible else {
-            onVisibilityChanged?(false)
+            onHUDStateChanged?(false, nil)
             return
         }
         stopPreviewTasks()
         state.cancel()
         entries = []
         hud.hide()
-        onVisibilityChanged?(false)
+        onHUDStateChanged?(false, nil)
     }
 
-    // MARK: - Live Preview Capture
+    // MARK: - Live Preview Capture (Strictly Serial to Never Overload WindowServer)
 
     private func startThumbnailsForSession() {
         stopPreviewTasks()
@@ -253,43 +249,45 @@ final class WindowSwitcherController {
     private func startHorizontalGridPreviewSession() {
         guard Permissions.isScreenRecordingGranted else { return }
 
-        let targets: [(entryID: String, windowID: UInt32)] = entries.prefix(18).compactMap { entry in
+        let targets: [(entryID: String, windowID: UInt32)] = entries.prefix(15).compactMap { entry in
             guard let windowID = entry.item.windowID else { return nil }
             return (entry.item.id, windowID)
         }
         guard !targets.isEmpty else { return }
+
+        // Prioritize the currently selected window first, then remaining cards sequentially.
+        let selectedID = currentSelectedEntry()?.item.id
+        let orderedTargets = targets.sorted { lhs, rhs in
+            if lhs.entryID == selectedID { return true }
+            if rhs.entryID == selectedID { return false }
+            return false
+        }
 
         let provider = thumbnailProvider
         previewTask = Task { [weak self] in
             guard let self else { return }
 
             // Frame 1: populate all cached cards immediately.
-            let cachedMap = await provider.cachedImages(for: targets.map(\.windowID))
+            let cachedMap = await provider.cachedImages(for: orderedTargets.map(\.windowID))
             guard !Task.isCancelled, self.state.isVisible else { return }
-            for target in targets {
+            for target in orderedTargets {
                 if let cached = cachedMap[target.windowID] {
                     self.hud.updateGridThumbnail(forEntryID: target.entryID, cgImage: cached)
                 }
             }
 
-            // Refresh SCShareableContent once, then capture visible cards in parallel at compact 400px size.
+            // Refresh SCShareableContent once, then capture cards strictly one at a time
+            // so we never flood WindowServer / replayd with concurrent capture streams.
             await provider.beginSession()
             guard !Task.isCancelled, self.state.isVisible else { return }
 
-            await withTaskGroup(of: (String, CGImage?).self) { group in
-                for target in targets {
-                    group.addTask {
-                        let image = await provider.captureThumbnail(for: target.windowID, maxDimension: 400)
-                        return (target.entryID, image)
-                    }
+            for target in orderedTargets {
+                guard !Task.isCancelled, self.state.isVisible else { return }
+                if let image = await provider.captureThumbnail(for: target.windowID, maxDimension: 400) {
+                    guard !Task.isCancelled, self.state.isVisible else { return }
+                    self.hud.updateGridThumbnail(forEntryID: target.entryID, cgImage: image)
                 }
-
-                for await (entryID, image) in group {
-                    guard !Task.isCancelled, self.state.isVisible else { break }
-                    if let image {
-                        self.hud.updateGridThumbnail(forEntryID: entryID, cgImage: image)
-                    }
-                }
+                await Task.yield()
             }
         }
     }
