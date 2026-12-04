@@ -133,6 +133,52 @@ run("ShortcutBindings defaults use Cmd+Opt, support Keypad Enter, resolve confli
     expectEqual(decoded, updated, "JSON round-trip")
 }
 
+run("SwitcherState opens on index 1, wraps cleanly, and supports commit/cancel") {
+    let w0 = SwitcherItem(id: "w0", pid: 10, windowID: 100, appName: "Chrome", title: "GitHub", isMinimized: false, isHidden: false)
+    let w1 = SwitcherItem(id: "w1", pid: 20, windowID: 200, appName: "Terminal", title: "zsh", isMinimized: false, isHidden: false)
+    let w2 = SwitcherItem(id: "w2", pid: 10, windowID: 101, appName: "Chrome", title: "Docs", isMinimized: true, isHidden: false)
+
+    var state = SwitcherState()
+    expectEqual(state.open(with: []), false, "empty list stays closed")
+    expectEqual(state.isVisible, false)
+
+    expectEqual(state.open(with: [w0, w1, w2]), true)
+    expectEqual(state.selectedItem, w1, "defaults to previous window (index 1)")
+
+    state.selectNext()
+    expectEqual(state.selectedItem, w2)
+    state.selectNext()
+    expectEqual(state.selectedItem, w0, "wraps to start")
+    state.selectPrevious()
+    expectEqual(state.selectedItem, w2, "wraps to end")
+
+    let committed = state.commit()
+    expectEqual(committed, w2)
+    expectEqual(state.isVisible, false)
+
+    // Backwards open selects last item
+    expectEqual(state.open(with: [w0, w1, w2], backwards: true), true)
+    expectEqual(state.selectedItem, w2)
+    state.cancel()
+    expectEqual(state.selectedItem, nil)
+}
+
+run("MRUOrder puts on-screen windows in Z-order ahead of minimized/hidden windows") {
+    let a = SwitcherItem(id: "a", pid: 1, windowID: 1, appName: "Chrome", title: "Front", isMinimized: false, isHidden: false)
+    let b = SwitcherItem(id: "b", pid: 2, windowID: 2, appName: "Notes", title: "Second", isMinimized: false, isHidden: false)
+    let c = SwitcherItem(id: "c", pid: 3, windowID: 3, appName: "Slack", title: "MinimizedRecent", isMinimized: true, isHidden: false)
+    let d = SwitcherItem(id: "d", pid: 4, windowID: 4, appName: "Mail", title: "HiddenOlder", isMinimized: false, isHidden: true)
+
+    let ordered = MRUOrder.sort([
+        MRUOrder.SortInput(item: d, zOrderIndex: nil, mruSequence: 2),
+        MRUOrder.SortInput(item: b, zOrderIndex: 1, mruSequence: 5),
+        MRUOrder.SortInput(item: c, zOrderIndex: nil, mruSequence: 10),
+        MRUOrder.SortInput(item: a, zOrderIndex: 0, mruSequence: 8),
+    ])
+
+    expectEqual(ordered.map(\.id), ["a", "b", "c", "d"])
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

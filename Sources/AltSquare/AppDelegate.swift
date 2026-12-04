@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let shortcutStore = ShortcutStore()
     private let windowController = AXWindowController()
+    private let windowRegistry = WindowRegistry()
+    private var switcherController: WindowSwitcherController!
     private var inputMonitor: GlobalInputMonitor!
     private var shortcutsWindowController: ShortcutsWindowController!
     private var permissionPollTimer: Timer?
@@ -27,9 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
+        switcherController = WindowSwitcherController(registry: windowRegistry)
         inputMonitor = GlobalInputMonitor(
             windowController: windowController,
-            shortcutStore: shortcutStore
+            shortcutStore: shortcutStore,
+            switcherController: switcherController
         )
         shortcutsWindowController = ShortcutsWindowController(
             shortcutStore: shortcutStore,
@@ -53,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         permissionPollTimer?.invalidate()
         inputMonitor?.stop()
+        windowRegistry.stopObserving()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -85,10 +90,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let throwMod = shortcutStore.bindings.throwModifier.shortLabel
-        let throwStatus = inputMonitor.isRunning
-            ? "Window Throw: \(throwMod) + Drag (Left / Right / Up)"
-            : "Window Throw: Waiting for Accessibility"
-        addInfoItem(throwStatus)
+        if inputMonitor.isRunning {
+            addInfoItem("Window Switcher: ⌥⇥ (Opt + Tab)")
+            addInfoItem("Window Throw: \(throwMod) + Drag (Left / Right / Up)")
+        } else {
+            addInfoItem("Input Monitor: Waiting for Accessibility")
+        }
 
         menu.addItem(.separator())
 

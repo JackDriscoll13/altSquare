@@ -1,8 +1,9 @@
 import AltSquareCore
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 
-/// Single `CGEventTap` handling both customizable keyboard snap shortcuts and live-drag Window Throw.
+/// Single `CGEventTap` handling customizable snap shortcuts, live-drag Window Throw, and Opt+Tab switching.
 @MainActor
 final class GlobalInputMonitor {
     private struct ActiveThrow {
@@ -15,6 +16,7 @@ final class GlobalInputMonitor {
 
     private let windowController: AXWindowController
     private let shortcutStore: ShortcutStore
+    private let switcherController: WindowSwitcherController
     private let previewOverlay = SnapPreviewOverlay()
 
     private var eventTap: CFMachPort?
@@ -28,9 +30,14 @@ final class GlobalInputMonitor {
         eventTap != nil
     }
 
-    init(windowController: AXWindowController, shortcutStore: ShortcutStore) {
+    init(
+        windowController: AXWindowController,
+        shortcutStore: ShortcutStore,
+        switcherController: WindowSwitcherController
+    ) {
         self.windowController = windowController
         self.shortcutStore = shortcutStore
+        self.switcherController = switcherController
     }
 
     /// Starts the `CGEventTap` if Accessibility is granted and the tap isn't already active.
@@ -44,6 +51,7 @@ final class GlobalInputMonitor {
             | (1 << CGEventType.leftMouseDragged.rawValue)
             | (1 << CGEventType.leftMouseUp.rawValue)
             | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.flagsChanged.rawValue)
 
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -85,13 +93,14 @@ final class GlobalInputMonitor {
         eventTap = tap
         runLoopSource = source
 
-        print("[altSquare] Global input monitor active (shortcuts + Window Throw).")
+        print("[altSquare] Global input monitor active (shortcuts, Window Throw, Opt+Tab switcher).")
         fflush(stdout)
         return true
     }
 
     func stop() {
         cancelActiveThrow()
+        switcherController.cancel()
 
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -119,17 +128,40 @@ final class GlobalInputMonitor {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             cancelActiveThrow()
+            switcherController.cancel()
             return false
         }
 
         let modifiers = ModifierFlags(cgEventFlags: flags)
 
         switch type {
+        case .flagsChanged:
+            // When Option is released while the Opt+Tab switcher HUD is open, commit the chosen window.
+            if switcherController.isVisible && !modifiers.contains(.option) {
+                switcherController.commitCurrent()
+            }
+            return false
+
         case .keyDown:
             guard !isRecordingShortcut else { return false }
             guard keyCode >= 0, keyCode <= Int64(UInt16.max) else { return false }
+            let code = UInt16(keyCode)
 
-            if let action = shortcutStore.bindings.action(matching: UInt16(keyCode), modifiers: modifiers) {
+            // 1. Handle active switcher HUD navigation first.
+            if switcherController.isVisible {
+                return handleSwitcherKeyDown(keyCode: code, modifiers: modifiers)
+            }
+
+            // 2. Open switcher on Opt+Tab / Opt+Shift+Tab (ignoring autorepeat on initial open).
+            if code == UInt16(kVK_Tab) && (modifiers == [.option] || modifiers == [.option, .shift]) {
+                if !isAutorepeat {
+                    switcherController.handleTab(backwards: modifiers.contains(.shift))
+                }
+                return true
+            }
+
+            // 3. Snap shortcuts.
+            if let action = shortcutStore.bindings.action(matching: code, modifiers: modifiers) {
                 if !isAutorepeat {
                     print("[altSquare] Hotkey fired: \(action.displayName)")
                     fflush(stdout)
@@ -140,7 +172,7 @@ final class GlobalInputMonitor {
             return false
 
         case .leftMouseDown:
-            guard !isRecordingShortcut else { return false }
+            guard !isRecordingShortcut, !switcherController.isVisible else { return false }
             guard modifiers == shortcutStore.bindings.throwModifier.modifiers else {
                 return false
             }
@@ -218,6 +250,28 @@ final class GlobalInputMonitor {
             )
             return true
 
+        default:
+            return false
+        }
+    }
+
+    private func handleSwitcherKeyDown(keyCode: UInt16, modifiers: ModifierFlags) -> Bool {
+        switch Int(keyCode) {
+        case kVK_Tab:
+            switcherController.handleTab(backwards: modifiers.contains(.shift))
+            return true
+        case kVK_DownArrow, kVK_RightArrow:
+            switcherController.stepForward()
+            return true
+        case kVK_UpArrow, kVK_LeftArrow:
+            switcherController.stepBackward()
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            switcherController.commitCurrent()
+            return true
+        case kVK_Escape:
+            switcherController.cancel()
+            return true
         default:
             return false
         }

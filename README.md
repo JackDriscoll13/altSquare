@@ -23,17 +23,18 @@ To see console logs directly in your terminal while testing:
 ./build/AltSquare.app/Contents/MacOS/AltSquare
 ```
 
-## Default Shortcuts & Window Throw (Customizable)
+## Default Shortcuts, Window Throw & Switcher
 
-All shortcuts and the Window Throw modifier can be customized via **Menu Bar → Shortcuts…**.
+All snap shortcuts and the Window Throw modifier can be customized via **Menu Bar → Shortcuts…**.
 
 | Action | Default Shortcut | Window Throw |
 | --- | --- | --- |
+| Window Switcher (MRU HUD) | `Opt + Tab` (`Opt + Shift + Tab` backwards, `Esc` cancel) | — |
 | Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** on any window |
 | Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** on any window |
 | Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** on any window |
 
-*(Drag downward or stay near the click point to freely move the window without snapping.)*
+*(Drag downward or stay near the click point to freely move the window without snapping. Quit AltTab while testing `Opt + Tab` so both apps don't intercept the same shortcut.)*
 
 ## Keeping Accessibility Permissions Across Rebuilds
 
