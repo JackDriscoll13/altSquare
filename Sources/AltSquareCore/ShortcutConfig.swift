@@ -169,8 +169,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         self.displayScreenLayouts = displayScreenLayouts
         self.enabledScreenLayouts = Self.normalizeEnabledLayouts(
             enabledScreenLayouts,
-            ensuringActive: activeScreenLayout,
-            displayLayouts: displayScreenLayouts
+            ensuringActive: activeScreenLayout
         )
     }
 
@@ -195,8 +194,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         displayScreenLayouts = decodedPerDisplay
         enabledScreenLayouts = Self.normalizeEnabledLayouts(
             decodedEnabled,
-            ensuringActive: decodedActive,
-            displayLayouts: decodedPerDisplay
+            ensuringActive: decodedActive
         )
     }
 
@@ -219,31 +217,34 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         return displayScreenLayouts[displayID] ?? activeScreenLayout
     }
 
+    /// Returns presets to show in the Menu Bar submenu for a given display:
+    /// all enabled menu bar presets plus that display's own active layout (deduplicated in canonical order).
+    public func menuBarScreenLayouts(forDisplayID displayID: String?) -> [ScreenLayoutPreset] {
+        var set = Set(enabledScreenLayouts)
+        set.insert(screenLayout(forDisplayID: displayID))
+        return ScreenLayoutPreset.allCases.filter { set.contains($0) }
+    }
+
     /// Returns updated bindings with `preset` set as the global default (and ensures it is enabled in the menu bar).
     public func settingActiveScreenLayout(_ preset: ScreenLayoutPreset) -> ShortcutBindings {
         var copy = self
         copy.activeScreenLayout = preset
         copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(
             copy.enabledScreenLayouts,
-            ensuringActive: preset,
-            displayLayouts: copy.displayScreenLayouts
+            ensuringActive: preset
         )
         return copy
     }
 
-    /// Assigns `preset` to a specific display (and ensures `preset` appears in `enabledScreenLayouts`).
+    /// Assigns `preset` to a specific display without mutating other displays or cluttering their Menu Bar toggles.
     public func settingScreenLayout(_ preset: ScreenLayoutPreset, forDisplayID displayID: String) -> ShortcutBindings {
         var copy = self
         copy.displayScreenLayouts[displayID] = preset
-        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(
-            copy.enabledScreenLayouts,
-            ensuringActive: copy.activeScreenLayout,
-            displayLayouts: copy.displayScreenLayouts
-        )
         return copy
     }
 
     /// Toggles whether `preset` appears in the menu bar dropdown while guaranteeing at least one layout remains enabled.
+    /// Does not override explicit per-display default assignments.
     public func settingScreenLayout(_ preset: ScreenLayoutPreset, enabled: Bool) -> ShortcutBindings {
         var copy = self
         var set = Set(copy.enabledScreenLayouts)
@@ -261,22 +262,15 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         if !copy.enabledScreenLayouts.contains(copy.activeScreenLayout) {
             copy.activeScreenLayout = fallback
         }
-        for (dispID, assigned) in copy.displayScreenLayouts where !copy.enabledScreenLayouts.contains(assigned) {
-            copy.displayScreenLayouts[dispID] = fallback
-        }
         return copy
     }
 
     private static func normalizeEnabledLayouts(
         _ layouts: [ScreenLayoutPreset],
-        ensuringActive active: ScreenLayoutPreset,
-        displayLayouts: [String: ScreenLayoutPreset]
+        ensuringActive active: ScreenLayoutPreset
     ) -> [ScreenLayoutPreset] {
         var set = Set(layouts)
         set.insert(active)
-        for preset in displayLayouts.values {
-            set.insert(preset)
-        }
         return ScreenLayoutPreset.allCases.filter { set.contains($0) }
     }
 

@@ -23,6 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var layoutRows: [ScreenLayoutPreset: LayoutPresetRowView] = [:]
     private var displayPickerContainer: NSView?
     private var displayPickerControl: NSSegmentedControl?
+    private var presetColumnHeaderLabel: NSTextField?
     private var connectedDisplays: [DisplayInfo] = []
     private var selectedDisplayID: String?
 
@@ -35,9 +36,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var recordingAction: SnapAction?
     private var keyMonitor: Any?
 
-    private static let windowWidth: CGFloat = 472
+    private static let windowWidth: CGFloat = 500
     private static let layoutsHeightSingleDisplay: CGFloat = 576
-    private static let layoutsHeightMultiDisplay: CGFloat = 612
+    private static let layoutsHeightMultiDisplay: CGFloat = 616
     private static let shortcutsHeight: CGFloat = 356
 
     init(
@@ -82,8 +83,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.isReleasedWhenClosed = false
         win.delegate = self
 
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeightSingleDisplay))
 
         let seg = NSSegmentedControl(
             labels: ["Screen Layouts", "Shortcuts & Switcher"],
@@ -153,7 +153,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Choose a layout per monitor. Zones are numbered continuously left-to-right across all connected displays.")
+        let subtitle = NSTextField(wrappingLabelWithString: "Select a display, then click a layout to set its default. Use the toggles to choose which presets appear in the Menu Bar.")
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
         subtitle.preferredMaxLayoutWidth = Self.windowWidth - 40
@@ -164,6 +164,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         pickerContainer.translatesAutoresizingMaskIntoConstraints = false
         let picker = NSSegmentedControl(labels: ["Display 1"], trackingMode: .selectOne, target: self, action: #selector(displayPickerChanged(_:)))
         picker.segmentStyle = .rounded
+        picker.segmentDistribution = .fillEqually
+        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         picker.translatesAutoresizingMaskIntoConstraints = false
         pickerContainer.addSubview(picker)
         NSLayoutConstraint.activate([
@@ -177,23 +179,33 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(pickerContainer)
         pickerContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        let columnHeaders = NSStackView()
-        columnHeaders.orientation = .horizontal
-        columnHeaders.alignment = .centerY
-        columnHeaders.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
+        let columnHeaders = NSView()
         columnHeaders.translatesAutoresizingMaskIntoConstraints = false
 
-        let presetHeader = NSTextField(labelWithString: "LAYOUT")
+        let presetHeader = NSTextField(labelWithString: "DEFAULT LAYOUT")
         presetHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         presetHeader.textColor = .tertiaryLabelColor
-        presetHeader.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        presetHeader.lineBreakMode = .byTruncatingTail
+        presetHeader.translatesAutoresizingMaskIntoConstraints = false
+        presetColumnHeaderLabel = presetHeader
 
         let menuBarHeader = NSTextField(labelWithString: "IN MENU BAR")
         menuBarHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         menuBarHeader.textColor = .tertiaryLabelColor
+        menuBarHeader.translatesAutoresizingMaskIntoConstraints = false
+        menuBarHeader.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        columnHeaders.addArrangedSubview(presetHeader)
-        columnHeaders.addArrangedSubview(menuBarHeader)
+        columnHeaders.addSubview(presetHeader)
+        columnHeaders.addSubview(menuBarHeader)
+        NSLayoutConstraint.activate([
+            presetHeader.leadingAnchor.constraint(equalTo: columnHeaders.leadingAnchor, constant: 4),
+            presetHeader.trailingAnchor.constraint(lessThanOrEqualTo: menuBarHeader.leadingAnchor, constant: -12),
+            presetHeader.topAnchor.constraint(equalTo: columnHeaders.topAnchor, constant: 4),
+            presetHeader.bottomAnchor.constraint(equalTo: columnHeaders.bottomAnchor),
+
+            menuBarHeader.trailingAnchor.constraint(equalTo: columnHeaders.trailingAnchor, constant: -4),
+            menuBarHeader.centerYAnchor.constraint(equalTo: presetHeader.centerYAnchor),
+        ])
         stack.addArrangedSubview(columnHeaders)
         columnHeaders.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
@@ -323,6 +335,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
+        row.distribution = .fill
         row.spacing = 12
 
         let labelText: String
@@ -352,6 +365,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
+        row.distribution = .fill
         row.spacing = 12
 
         let label = NSTextField(labelWithString: "Window Throw (+ Drag)")
@@ -377,6 +391,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
+        row.distribution = .fill
         row.spacing = 12
 
         let label = NSTextField(labelWithString: "Switcher HUD Style")
@@ -420,11 +435,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let layoutsHeight = connectedDisplays.count > 1
                 ? Self.layoutsHeightMultiDisplay
                 : Self.layoutsHeightSingleDisplay
-            let targetHeight = (tab == .layouts) ? layoutsHeight : Self.shortcutsHeight
+            let targetContentHeight = (tab == .layouts) ? layoutsHeight : Self.shortcutsHeight
+            let targetFrameSize = win.frameRect(
+                forContentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: targetContentHeight)
+            ).size
             var frame = win.frame
-            let delta = targetHeight - frame.size.height
+            let delta = targetFrameSize.height - frame.size.height
             frame.origin.y -= delta
-            frame.size.height = targetHeight
+            frame.size = targetFrameSize
             win.setFrame(frame, display: true, animate: animated)
         }
     }
@@ -465,6 +483,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         let currentDisplayLayout = bindings.screenLayout(forDisplayID: selectedDisplayID)
+        if hasMultipleDisplays,
+           let selID = selectedDisplayID,
+           let display = connectedDisplays.first(where: { $0.id == selID }) {
+            let name = display.name.isEmpty ? "SELECTED DISPLAY" : display.name.uppercased()
+            presetColumnHeaderLabel?.stringValue = "DEFAULT FOR \(name)"
+        } else {
+            presetColumnHeaderLabel?.stringValue = "DEFAULT LAYOUT"
+        }
         let startingZoneNumber: Int
         if let selID = selectedDisplayID,
            let firstZone = WorkspaceZoneMap.zones(on: selID, from: allWorkspaceZones).first {
@@ -629,10 +655,15 @@ private final class LayoutPresetRowView: NSView {
     private let onActivate: () -> Void
     private let onToggleEnabled: (Bool) -> Void
 
+    private let radioIndicator = RadioIndicatorView()
     private let wireframeView: LayoutWireframeView
     private let activeBadge = NSView()
     private let activeBadgeLabel = NSTextField(labelWithString: "Default")
     private let toggleSwitch = NSSwitch()
+
+    private var isActiveRow = false
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
 
     init(
         preset: ScreenLayoutPreset,
@@ -648,24 +679,23 @@ private final class LayoutPresetRowView: NSView {
         layer?.cornerRadius = 10
         layer?.borderWidth = 1
 
+        radioIndicator.translatesAutoresizingMaskIntoConstraints = false
         wireframeView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            wireframeView.widthAnchor.constraint(equalToConstant: 60),
-            wireframeView.heightAnchor.constraint(equalToConstant: 36),
-        ])
 
         let nameLabel = NSTextField(labelWithString: preset.displayName)
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingTail
 
         let ratioLabel = NSTextField(labelWithString: preset.ratioDescription)
         ratioLabel.font = NSFont.systemFont(ofSize: 11)
         ratioLabel.textColor = .secondaryLabelColor
+        ratioLabel.lineBreakMode = .byTruncatingTail
 
         let textStack = NSStackView(views: [nameLabel, ratioLabel])
         textStack.orientation = .vertical
         textStack.alignment = .leading
         textStack.spacing = 2
-        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.translatesAutoresizingMaskIntoConstraints = false
 
         activeBadge.wantsLayer = true
         activeBadge.layer?.cornerRadius = 9
@@ -686,20 +716,36 @@ private final class LayoutPresetRowView: NSView {
         toggleSwitch.controlSize = .small
         toggleSwitch.target = self
         toggleSwitch.action = #selector(switchToggled)
+        toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
 
-        let row = NSStackView(views: [wireframeView, textStack, activeBadge, toggleSwitch])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 12
-        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(radioIndicator)
+        addSubview(wireframeView)
+        addSubview(textStack)
+        addSubview(activeBadge)
+        addSubview(toggleSwitch)
 
-        addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             heightAnchor.constraint(equalToConstant: 56),
+
+            radioIndicator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            radioIndicator.centerYAnchor.constraint(equalTo: centerYAnchor),
+            radioIndicator.widthAnchor.constraint(equalToConstant: 16),
+            radioIndicator.heightAnchor.constraint(equalToConstant: 16),
+
+            wireframeView.leadingAnchor.constraint(equalTo: radioIndicator.trailingAnchor, constant: 10),
+            wireframeView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            wireframeView.widthAnchor.constraint(equalToConstant: 60),
+            wireframeView.heightAnchor.constraint(equalToConstant: 36),
+
+            textStack.leadingAnchor.constraint(equalTo: wireframeView.trailingAnchor, constant: 12),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: activeBadge.leadingAnchor, constant: -10),
+
+            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            toggleSwitch.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            activeBadge.trailingAnchor.constraint(equalTo: toggleSwitch.leadingAnchor, constant: -12),
+            activeBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -708,30 +754,97 @@ private final class LayoutPresetRowView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateCardAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateCardAppearance()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        let localPoint = convert(event.locationInWindow, from: nil)
-        if !toggleSwitch.frame.contains(localPoint) {
+        let pointInSwitch = toggleSwitch.convert(event.locationInWindow, from: nil)
+        if !toggleSwitch.bounds.contains(pointInSwitch) {
             onActivate()
         }
     }
 
     func configure(isActive: Bool, isEnabled: Bool, canDisable: Bool, startingZoneNumber: Int) {
-        if isActive {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.11).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6).cgColor
-            activeBadge.isHidden = false
-        } else {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
-            activeBadge.isHidden = true
-        }
+        isActiveRow = isActive
+        activeBadge.isHidden = !isActive
+        radioIndicator.isSelected = isActive
         wireframeView.configure(isActive: isActive, startingZoneNumber: startingZoneNumber)
         toggleSwitch.state = isEnabled ? .on : .off
         toggleSwitch.isEnabled = canDisable
+        updateCardAppearance()
+    }
+
+    private func updateCardAppearance() {
+        if isActiveRow {
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.65).cgColor
+        } else if isHovered {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.075).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
+        } else {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
+        }
     }
 
     @objc private func switchToggled() {
         onToggleEnabled(toggleSwitch.state == .on)
+    }
+}
+
+/// Crisp circular radio button indicator signaling which layout is the active default for the selected display.
+@MainActor
+private final class RadioIndicatorView: NSView {
+    var isSelected: Bool = false {
+        didSet {
+            if oldValue != isSelected {
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let circleRect = bounds.insetBy(dx: 1, dy: 1)
+        let outer = NSBezierPath(ovalIn: circleRect)
+        if isSelected {
+            NSColor.controlAccentColor.setFill()
+            outer.fill()
+            let dotRect = bounds.insetBy(dx: 5, dy: 5)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+        } else {
+            NSColor.tertiaryLabelColor.withAlphaComponent(0.75).setStroke()
+            outer.lineWidth = 1.4
+            outer.stroke()
+        }
     }
 }
 

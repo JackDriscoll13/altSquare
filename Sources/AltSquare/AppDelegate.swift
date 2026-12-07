@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 let dispMenu = NSMenu()
-                for preset in bindings.enabledScreenLayouts {
+                for preset in bindings.menuBarScreenLayouts(forDisplayID: display.id) {
                     let option = NSMenuItem(
                         title: "\(preset.displayName)  (\(preset.ratioDescription))",
                         action: #selector(selectDisplayScreenLayout(_:)),
@@ -173,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 keyEquivalent: ""
             )
             let screenLayoutMenu = NSMenu()
-            for preset in bindings.enabledScreenLayouts {
+            for preset in bindings.menuBarScreenLayouts(forDisplayID: singleDisplayID) {
                 let item = NSMenuItem(
                     title: "\(preset.displayName)  (\(preset.ratioDescription))",
                     action: #selector(selectDisplayScreenLayout(_:)),

@@ -362,7 +362,10 @@ run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (
 
     expectEqual(cfg.screenLayout(forDisplayID: laptopDisplay.id), .fullscreen)
     expectEqual(cfg.screenLayout(forDisplayID: monitor27.id), .halves)
-    expectEqual(cfg.enabledScreenLayouts, [.fullscreen, .halves])
+    // Per-display defaults don't clutter other displays' Menu Bar lists
+    expectEqual(cfg.enabledScreenLayouts, [.halves])
+    expectEqual(cfg.menuBarScreenLayouts(forDisplayID: laptopDisplay.id), [.fullscreen, .halves])
+    expectEqual(cfg.menuBarScreenLayouts(forDisplayID: monitor27.id), [.halves])
 
     // Pass displays out of order to verify deterministic left-to-right numbering
     let zones = WorkspaceZoneMap.build(displays: [monitor27, laptopDisplay]) { display in
