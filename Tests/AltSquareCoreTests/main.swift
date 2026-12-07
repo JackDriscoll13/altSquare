@@ -293,16 +293,19 @@ run("HoverActivationGate ignores resting cursor until movement threshold, and Sw
     expectEqual(state.isVisible, false)
 }
 
-run("DragSnapZone maps top strip to Fullscreen and left/right halves across negative-Y 27-inch display") {
+run("DragSnapZone follows preset Left/Right halves across full usable height and uses menu bar for Fullscreen") {
     let visible = monitor27.visibleFrame // x: 1512..4072 (midX: 2792), y: -433..982
 
-    // Top strip (~160pt from -433 -> -273) -> Fullscreen regardless of horizontal position
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 1700, y: -400), in: visible), .fullscreen, "top left -> fullscreen")
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 3800, y: -300), in: visible), .fullscreen, "top right -> fullscreen")
+    // Dragging a titlebar near the top of a maximized window stays Left/Right (never hijacks to Fullscreen)
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 1700, y: -420), in: visible), .leftHalf, "top-left titlebar -> leftHalf")
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 3800, y: -420), in: visible), .rightHalf, "top-right titlebar -> rightHalf")
 
-    // Below top strip -> Left Half or Right Half
+    // Mid-screen left / right
     expectEqual(DragSnapZone.action(for: CGPoint(x: 2000, y: 100), in: visible), .leftHalf, "left zone")
     expectEqual(DragSnapZone.action(for: CGPoint(x: 3200, y: 100), in: visible), .rightHalf, "right zone")
+
+    // Pushing deliberately up into the menu bar strip (< visible.minY) -> Fullscreen
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 2500, y: -445), in: visible), .fullscreen, "menu bar -> fullscreen")
 }
 
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
