@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if inputMonitor.isRunning {
             addInfoItem("Window Switcher: ⌥⇥ (\(shortcutStore.bindings.switcherLayout.displayName))")
             addInfoItem("Slot Stack Switcher: ⌥` (same half/full stack)")
+            addInfoItem("Titlebar Drag Snap: Drag top bar + hold ⌥")
             addInfoItem("Window Throw: \(throwMod) + Drag (Left / Right / Up)")
         } else {
             addInfoItem("Input Monitor: Waiting for Accessibility")

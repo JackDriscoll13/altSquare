@@ -31,9 +31,9 @@ All snap shortcuts, the Window Throw modifier, and the Switcher HUD layout (**Ve
 | --- | --- | --- |
 | Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`←` Left Half, `→` Right Half, `F` Fullscreen, `S` Slot Stack, `Esc` cancel) | — |
 | Slot Stack Switcher (Same Slot Only) | `Opt + \`` (`Opt + Shift + \`` backwards) | — |
-| Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** on any window |
-| Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** on any window |
-| Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** on any window |
+| Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** (or titlebar drag + hold `Opt` on left half) |
+| Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** (or titlebar drag + hold `Opt` on right half) |
+| Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** (or titlebar drag + hold `Opt` near top) |
 
 *(Drag downward or stay near the click point to freely move the window without snapping. Quit AltTab while testing `Opt + Tab` so both apps don't intercept the same shortcut.)*
 

@@ -293,6 +293,18 @@ run("HoverActivationGate ignores resting cursor until movement threshold, and Sw
     expectEqual(state.isVisible, false)
 }
 
+run("DragSnapZone maps top strip to Fullscreen and left/right halves across negative-Y 27-inch display") {
+    let visible = monitor27.visibleFrame // x: 1512..4072 (midX: 2792), y: -433..982
+
+    // Top strip (~160pt from -433 -> -273) -> Fullscreen regardless of horizontal position
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 1700, y: -400), in: visible), .fullscreen, "top left -> fullscreen")
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 3800, y: -300), in: visible), .fullscreen, "top right -> fullscreen")
+
+    // Below top strip -> Left Half or Right Half
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 2000, y: 100), in: visible), .leftHalf, "left zone")
+    expectEqual(DragSnapZone.action(for: CGPoint(x: 3200, y: 100), in: visible), .rightHalf, "right zone")
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

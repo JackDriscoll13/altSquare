@@ -17,6 +17,11 @@ private enum TapDispatchEvent: Sendable {
     case throwDrag(CGPoint)
     case throwEnd(CGPoint)
     case throwCancel
+    case passiveMouseDown(CGPoint, ModifierFlags)
+    case passiveMouseDrag(CGPoint, ModifierFlags)
+    case passiveMouseUp(CGPoint, ModifierFlags)
+    case passiveFlagsChanged(ModifierFlags, CGPoint)
+    case passiveCancel
     case tapCircuitBreakerTripped
 }
 
@@ -24,6 +29,7 @@ private struct TapSharedState: Sendable {
     var isRecordingShortcut = false
     var isSwitcherActive = false
     var isThrowArmed = false
+    var isPassiveMouseDown = false
     var bindings: ShortcutBindings
     var hudAXFrame: CGRect?
     var displayVisibleFrames: [CGRect]
@@ -173,6 +179,9 @@ private final class EventTapWorker: @unchecked Sendable {
                     state.hudAXFrame = nil
                     return (false, .switcherCommit(nil))
                 }
+                if state.isPassiveMouseDown {
+                    return (false, .passiveFlagsChanged(modifiers, location))
+                }
                 return (false, nil)
 
             case .keyDown:
@@ -189,6 +198,10 @@ private final class EventTapWorker: @unchecked Sendable {
                     if state.isThrowArmed {
                         state.isThrowArmed = false
                         return (true, .throwCancel)
+                    }
+                    if state.isPassiveMouseDown {
+                        state.isPassiveMouseDown = false
+                        return (false, .passiveCancel)
                     }
                 }
 
@@ -265,25 +278,44 @@ private final class EventTapWorker: @unchecked Sendable {
                 }
 
                 guard !state.isRecordingShortcut else { return (false, nil) }
-                guard modifiers == state.bindings.throwModifier.modifiers else { return (false, nil) }
 
                 // Never intercept clicks outside any display's usable visible area (menu bar / Dock).
-                if !state.displayVisibleFrames.isEmpty,
-                   !state.displayVisibleFrames.contains(where: { $0.contains(location) }) {
-                    return (false, nil)
+                let insideVisibleDisplay =
+                    state.displayVisibleFrames.isEmpty
+                    || state.displayVisibleFrames.contains(where: { $0.contains(location) })
+
+                if insideVisibleDisplay && modifiers == state.bindings.throwModifier.modifiers {
+                    state.isThrowArmed = true
+                    state.isPassiveMouseDown = false
+                    return (true, .throwBegin(location))
                 }
 
-                state.isThrowArmed = true
-                return (true, .throwBegin(location))
+                // Passive observation for native titlebar drag + Option-to-snap (never swallows click).
+                if insideVisibleDisplay {
+                    state.isPassiveMouseDown = true
+                    return (false, .passiveMouseDown(location, modifiers))
+                }
+                return (false, nil)
 
             case .leftMouseDragged:
-                guard state.isThrowArmed else { return (false, nil) }
-                return (true, .throwDrag(location))
+                if state.isThrowArmed {
+                    return (true, .throwDrag(location))
+                }
+                if state.isPassiveMouseDown {
+                    return (false, .passiveMouseDrag(location, modifiers))
+                }
+                return (false, nil)
 
             case .leftMouseUp:
-                guard state.isThrowArmed else { return (false, nil) }
-                state.isThrowArmed = false
-                return (true, .throwEnd(location))
+                if state.isThrowArmed {
+                    state.isThrowArmed = false
+                    return (true, .throwEnd(location))
+                }
+                if state.isPassiveMouseDown {
+                    state.isPassiveMouseDown = false
+                    return (false, .passiveMouseUp(location, modifiers))
+                }
+                return (false, nil)
 
             default:
                 return (false, nil)
@@ -299,6 +331,7 @@ private final class EventTapWorker: @unchecked Sendable {
     private func handleTapDisabled(type: CGEventType) -> Bool {
         let shouldTripBreaker: Bool = stateLock.withLock { state in
             state.isThrowArmed = false
+            state.isPassiveMouseDown = false
             state.isSwitcherActive = false
             state.hudAXFrame = nil
 
@@ -338,6 +371,16 @@ final class GlobalInputMonitor {
         var targetDisplay: DisplayInfo
     }
 
+    private struct PassiveTitlebarDrag {
+        let capturedWindow: CapturedWindow
+        let initialFrame: CGRect
+        var hasWindowMoved: Bool
+        var lastCursorLocation: CGPoint
+        var lastModifiers: ModifierFlags
+        var previewAction: SnapAction?
+        var previewDisplay: DisplayInfo?
+    }
+
     private let windowController: AXWindowController
     private let shortcutStore: ShortcutStore
     private let switcherController: WindowSwitcherController
@@ -349,6 +392,10 @@ final class GlobalInputMonitor {
     private var activeThrow: ActiveThrow?
     private var pendingDragLocation: CGPoint?
     private var isDragUpdateScheduled = false
+
+    private var passiveDrag: PassiveTitlebarDrag?
+    private var pendingPassiveDrag: (location: CGPoint, modifiers: ModifierFlags)?
+    private var isPassiveDragUpdateScheduled = false
 
     /// Set to `true` while the Shortcuts window is recording a new key combo so events pass through.
     var isRecordingShortcut = false {
@@ -430,6 +477,7 @@ final class GlobalInputMonitor {
 
     func stop() {
         cancelActiveThrow()
+        cancelPassiveDrag()
         switcherController.cancel()
         worker?.stop()
         worker = nil
@@ -494,10 +542,33 @@ final class GlobalInputMonitor {
         case .throwCancel:
             cancelActiveThrow()
 
+        case let .passiveMouseDown(location, modifiers):
+            beginPassiveDrag(at: location, modifiers: modifiers)
+
+        case let .passiveMouseDrag(location, modifiers):
+            pendingPassiveDrag = (location, modifiers)
+            if !isPassiveDragUpdateScheduled {
+                isPassiveDragUpdateScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.processCoalescedPassiveDrag()
+                }
+            }
+
+        case let .passiveFlagsChanged(modifiers, location):
+            updatePassiveDragModifiers(modifiers, at: location)
+
+        case let .passiveMouseUp(location, modifiers):
+            pendingPassiveDrag = nil
+            endPassiveDrag(at: location, modifiers: modifiers)
+
+        case .passiveCancel:
+            cancelPassiveDrag()
+
         case .tapCircuitBreakerTripped:
             print("[altSquare] CGEventTap circuit breaker tripped — stopped tap to protect macOS responsiveness.")
             fflush(stdout)
             cancelActiveThrow()
+            cancelPassiveDrag()
             switcherController.cancel()
             worker = nil
         }
@@ -598,5 +669,129 @@ final class GlobalInputMonitor {
         }
         activeThrow = nil
         previewOverlay.hide()
+    }
+
+    // MARK: - Passive Titlebar Drag + Option-to-Snap
+
+    private func beginPassiveDrag(at location: CGPoint, modifiers: ModifierFlags) {
+        passiveDrag = nil
+        pendingPassiveDrag = nil
+
+        guard let captured = windowController.window(at: location),
+              let frame = windowController.frame(of: captured)
+        else {
+            return
+        }
+
+        passiveDrag = PassiveTitlebarDrag(
+            capturedWindow: captured,
+            initialFrame: frame,
+            hasWindowMoved: false,
+            lastCursorLocation: location,
+            lastModifiers: modifiers,
+            previewAction: nil,
+            previewDisplay: nil
+        )
+    }
+
+    private func processCoalescedPassiveDrag() {
+        isPassiveDragUpdateScheduled = false
+        guard var drag = passiveDrag,
+              let pending = pendingPassiveDrag
+        else {
+            return
+        }
+
+        drag.lastCursorLocation = pending.location
+        drag.lastModifiers = pending.modifiers
+
+        if !drag.hasWindowMoved {
+            guard let currentFrame = windowController.frame(of: drag.capturedWindow) else {
+                return
+            }
+            let movedDistance = hypot(
+                currentFrame.origin.x - drag.initialFrame.origin.x,
+                currentFrame.origin.y - drag.initialFrame.origin.y
+            )
+            let sizeUnchanged =
+                abs(currentFrame.size.width - drag.initialFrame.size.width) <= 2
+                && abs(currentFrame.size.height - drag.initialFrame.size.height) <= 2
+
+            // Only engage once the window's position genuinely moved without resizing (proves titlebar drag).
+            if movedDistance >= 4 && sizeUnchanged {
+                drag.hasWindowMoved = true
+            }
+        }
+
+        updatePassivePreview(for: &drag)
+        passiveDrag = drag
+    }
+
+    private func updatePassiveDragModifiers(_ modifiers: ModifierFlags, at location: CGPoint) {
+        guard var drag = passiveDrag else { return }
+        drag.lastModifiers = modifiers
+        drag.lastCursorLocation = location
+        updatePassivePreview(for: &drag)
+        passiveDrag = drag
+    }
+
+    private func updatePassivePreview(for drag: inout PassiveTitlebarDrag) {
+        guard drag.hasWindowMoved, drag.lastModifiers == [.option] else {
+            drag.previewAction = nil
+            drag.previewDisplay = nil
+            if activeThrow == nil {
+                previewOverlay.hide()
+            }
+            return
+        }
+
+        guard let display = DisplayProvider.display(containing: drag.lastCursorLocation) else {
+            drag.previewAction = nil
+            drag.previewDisplay = nil
+            previewOverlay.hide()
+            return
+        }
+
+        let action = DragSnapZone.action(for: drag.lastCursorLocation, in: display.visibleFrame)
+        drag.previewAction = action
+        drag.previewDisplay = display
+
+        let targetFrame = SnapGeometry.targetFrame(for: action, in: display.visibleFrame)
+        previewOverlay.show(axFrame: targetFrame, action: action)
+    }
+
+    private func endPassiveDrag(at location: CGPoint, modifiers: ModifierFlags) {
+        guard var drag = passiveDrag else { return }
+        passiveDrag = nil
+        previewOverlay.hide()
+
+        drag.lastCursorLocation = location
+        drag.lastModifiers = modifiers
+
+        guard drag.hasWindowMoved, modifiers == [.option] else { return }
+        guard let display = DisplayProvider.display(containing: location) ?? drag.previewDisplay else { return }
+
+        let action = DragSnapZone.action(for: location, in: display.visibleFrame)
+        let captured = drag.capturedWindow
+
+        // Brief settle delay lets macOS finish its native titlebar drag release before AX snaps the window.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            print("[altSquare] Option-Drag Snap: \(captured.appName) -> \(action.displayName)")
+            fflush(stdout)
+            self?.windowController.perform(
+                action,
+                on: captured,
+                targetDisplay: display,
+                raiseAfterSnap: true
+            )
+        }
+    }
+
+    private func cancelPassiveDrag() {
+        pendingPassiveDrag = nil
+        passiveDrag = nil
+        if activeThrow == nil {
+            previewOverlay.hide()
+        }
     }
 }
