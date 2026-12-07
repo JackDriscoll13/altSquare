@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let windowRegistry = WindowRegistry()
     private var switcherController: WindowSwitcherController!
     private var inputMonitor: GlobalInputMonitor!
-    private var shortcutsWindowController: ShortcutsWindowController!
+    private var settingsWindowController: SettingsWindowController!
     private var permissionPollTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             shortcutStore: shortcutStore,
             switcherController: switcherController
         )
-        shortcutsWindowController = ShortcutsWindowController(
+        settingsWindowController = SettingsWindowController(
             shortcutStore: shortcutStore,
             onRecordingStateChanged: { [weak self] isRecording in
                 self?.inputMonitor.isRecordingShortcut = isRecording
@@ -101,10 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addActionItem("Open Screen Recording Settings", action: #selector(openScreenRecordingSettings))
         }
 
-        let throwMod = shortcutStore.bindings.throwModifier.shortLabel
+        let bindings = shortcutStore.bindings
+        let throwMod = bindings.throwModifier.shortLabel
         if inputMonitor.isRunning {
-            addInfoItem("Window Switcher: ⌥⇥ (\(shortcutStore.bindings.switcherLayout.displayName))")
-            addInfoItem("Slot Stack Switcher: ⌥` (same half/full stack)")
+            addInfoItem("Window Switcher: ⌥⇥ (\(bindings.switcherLayout.displayName))")
+            addInfoItem("Slot Stack Switcher: ⌥` (same slot stack)")
             addInfoItem("Titlebar Drag Snap: Drag top bar + hold ⌥")
             addInfoItem("Window Throw: \(throwMod) + Drag (Left / Right / Up)")
         } else {
@@ -113,10 +114,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        // Quick-switch submenu for enabled Screen Layouts only (uncluttered by default: Halves only)
+        let screenLayoutParent = NSMenuItem(
+            title: "Screen Layout: \(bindings.activeScreenLayout.displayName)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        let screenLayoutMenu = NSMenu()
+        for preset in bindings.enabledScreenLayouts {
+            let item = NSMenuItem(
+                title: "\(preset.displayName)  (\(preset.ratioDescription))",
+                action: #selector(selectScreenLayout(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = preset.rawValue
+            item.target = self
+            item.state = (preset == bindings.activeScreenLayout) ? .on : .off
+            screenLayoutMenu.addItem(item)
+        }
+        screenLayoutMenu.addItem(.separator())
+        let configureLayoutsItem = NSMenuItem(
+            title: "Configure Layouts…",
+            action: #selector(openLayoutSettings),
+            keyEquivalent: ""
+        )
+        configureLayoutsItem.target = self
+        screenLayoutMenu.addItem(configureLayoutsItem)
+        screenLayoutParent.submenu = screenLayoutMenu
+        menu.addItem(screenLayoutParent)
+
         // Quick-switch submenu for Switcher HUD Layout
         let layoutParent = NSMenuItem(title: "Switcher Layout", action: nil, keyEquivalent: "")
         let layoutMenu = NSMenu()
-        let activeLayout = shortcutStore.bindings.switcherLayout
         for layout in SwitcherLayout.allCases {
             let item = NSMenuItem(
                 title: layout.displayName,
@@ -125,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             item.representedObject = layout.rawValue
             item.target = self
-            item.state = (layout == activeLayout) ? .on : .off
+            item.state = (layout == bindings.switcherLayout) ? .on : .off
             layoutMenu.addItem(item)
         }
         layoutParent.submenu = layoutMenu
@@ -133,10 +162,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let activeLayout = bindings.activeScreenLayout
         for snap in SnapAction.allCases {
-            let hint = shortcutStore.bindings.shortcut(for: snap)?.displayString ?? "Unassigned"
+            let hint = bindings.shortcut(for: snap)?.displayString ?? "Unassigned"
+            let label: String
+            switch snap {
+            case .leftHalf:
+                label = activeLayout.zones.count == 2 ? activeLayout.zones[0].displayName : "Previous Zone"
+            case .rightHalf:
+                label = activeLayout.zones.count == 2 ? activeLayout.zones[1].displayName : "Next Zone"
+            case .fullscreen:
+                label = "Fullscreen"
+            }
             let item = NSMenuItem(
-                title: "\(snap.displayName)  \(hint)",
+                title: "\(label)  \(hint)",
                 action: #selector(performSnapFromMenu(_:)),
                 keyEquivalent: ""
             )
@@ -148,13 +187,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let shortcutsItem = NSMenuItem(
-            title: "Shortcuts…",
-            action: #selector(openShortcuts),
+        let settingsItem = NSMenuItem(
+            title: "Settings…",
+            action: #selector(openShortcutSettings),
             keyEquivalent: ","
         )
-        shortcutsItem.target = self
-        menu.addItem(shortcutsItem)
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
@@ -210,7 +249,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else {
             return
         }
-        windowController.perform(action)
+        windowController.perform(action, layout: shortcutStore.bindings.activeScreenLayout)
+    }
+
+    @objc private func selectScreenLayout(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = ScreenLayoutPreset(rawValue: raw)
+        else {
+            return
+        }
+        shortcutStore.setActiveScreenLayout(preset)
     }
 
     @objc private func selectSwitcherLayout(_ sender: NSMenuItem) {
@@ -222,8 +270,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcutStore.setSwitcherLayout(layout)
     }
 
-    @objc private func openShortcuts() {
-        shortcutsWindowController.showWindow()
+    @objc private func openLayoutSettings() {
+        settingsWindowController.showWindow(tab: .layouts)
+    }
+
+    @objc private func openShortcutSettings() {
+        settingsWindowController.showWindow(tab: .shortcuts)
     }
 
     @objc private func requestAccessibility() {

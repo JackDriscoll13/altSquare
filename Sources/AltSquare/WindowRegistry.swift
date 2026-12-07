@@ -60,8 +60,9 @@ final class WindowRegistry {
         windowMRUSequence[id] = mruCounter
     }
 
-    /// Enumerates all regular user windows sorted in MRU order (visible front-to-back, then minimized/hidden).
-    func listWindows() -> [LiveWindowEntry] {
+    /// Enumerates all regular user windows sorted in MRU order (visible front-to-back, then minimized/hidden),
+    /// classifying each window's slot against `layout`.
+    func listWindows(layout: ScreenLayoutPreset = .halves) -> [LiveWindowEntry] {
         guard Permissions.isAccessibilityGranted else { return [] }
 
         let selfPID = ProcessInfo.processInfo.processIdentifier
@@ -125,7 +126,7 @@ final class WindowRegistry {
                 }
 
                 let slotLocation = (!isMinimized && !isHidden)
-                    ? WindowSlotClassifier.classify(frame: frame, in: displays)
+                    ? WindowSlotClassifier.classify(frame: frame, in: displays, layout: layout)
                     : nil
 
                 let item = SwitcherItem(

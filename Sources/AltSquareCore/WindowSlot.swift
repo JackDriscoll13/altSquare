@@ -1,26 +1,15 @@
 import CoreGraphics
 import Foundation
 
-/// Logical placement zone occupied by a window on a display.
-public enum WindowSlot: String, CaseIterable, Codable, Sendable, Hashable {
-    case leftHalf
-    case rightHalf
+/// Logical placement zone occupied by a window on a display, derived from the active `ScreenLayoutPreset`.
+public enum WindowSlot: Equatable, Codable, Sendable, Hashable {
+    case zone(LayoutZone)
     case fullscreen
     case floating
 
-    public var shortBadge: String? {
-        switch self {
-        case .leftHalf: "◧"
-        case .rightHalf: "◨"
-        case .fullscreen: "▢"
-        case .floating: nil
-        }
-    }
-
     public var symbolName: String? {
         switch self {
-        case .leftHalf: "rectangle.lefthalf.filled"
-        case .rightHalf: "rectangle.righthalf.filled"
+        case let .zone(zone): zone.symbolName
         case .fullscreen: "rectangle.inset.filled"
         case .floating: nil
         }
@@ -28,8 +17,7 @@ public enum WindowSlot: String, CaseIterable, Codable, Sendable, Hashable {
 
     public var displayName: String {
         switch self {
-        case .leftHalf: "Left Half"
-        case .rightHalf: "Right Half"
+        case let .zone(zone): zone.displayName
         case .fullscreen: "Fullscreen"
         case .floating: "Floating"
         }
@@ -37,15 +25,15 @@ public enum WindowSlot: String, CaseIterable, Codable, Sendable, Hashable {
 
     public var stackTitle: String {
         switch self {
-        case .leftHalf: "◧ Left Half Stack"
-        case .rightHalf: "◨ Right Half Stack"
-        case .fullscreen: "▢ Fullscreen Stack"
+        case let .zone(zone): "\(zone.displayName) Stack"
+        case .fullscreen: "Fullscreen Stack"
         case .floating: "Floating Windows"
         }
     }
 
     public var isSnappedSlot: Bool {
-        self != .floating
+        if case .floating = self { return false }
+        return true
     }
 }
 
@@ -60,12 +48,13 @@ public struct WindowSlotLocation: Equatable, Codable, Sendable, Hashable {
     }
 }
 
-/// Classifies a window's AX frame into a `WindowSlotLocation` using tolerant bounds matching
-/// (accounting for apps like Terminal whose height snaps to character-cell increments).
+/// Classifies a window's AX frame into a `WindowSlotLocation` against the active `ScreenLayoutPreset`
+/// (with tolerant height matching for apps like Terminal whose height snaps to character-cell increments).
 public enum WindowSlotClassifier {
     public static func classify(
         frame: CGRect?,
         in displays: [DisplayInfo],
+        layout: ScreenLayoutPreset = .halves,
         edgeTolerance: CGFloat = 28,
         heightTolerance: CGFloat = 44
     ) -> WindowSlotLocation? {
@@ -76,41 +65,33 @@ public enum WindowSlotClassifier {
         }
 
         let visible = display.visibleFrame
-        let leftTarget = SnapGeometry.targetFrame(for: .leftHalf, in: visible)
-        let rightTarget = SnapGeometry.targetFrame(for: .rightHalf, in: visible)
 
-        let fillsHeight =
-            abs(frame.minY - visible.minY) <= edgeTolerance
+        // Check Fullscreen first.
+        let fillsFullscreen =
+            abs(frame.minX - visible.minX) <= edgeTolerance
+            && abs(frame.maxX - visible.maxX) <= edgeTolerance
+            && abs(frame.minY - visible.minY) <= edgeTolerance
             && frame.height >= visible.height - heightTolerance
             && frame.height <= visible.height + edgeTolerance
+        if fillsFullscreen {
+            return WindowSlotLocation(displayID: display.id, slot: .fullscreen)
+        }
 
-        if fillsHeight {
-            let fillsFullWidth =
-                abs(frame.minX - visible.minX) <= edgeTolerance
-                && abs(frame.maxX - visible.maxX) <= edgeTolerance
-            if fillsFullWidth {
-                return WindowSlotLocation(displayID: display.id, slot: .fullscreen)
-            }
-
-            let matchesLeft =
-                abs(frame.minX - leftTarget.minX) <= edgeTolerance
-                && abs(frame.width - leftTarget.width) <= edgeTolerance
-            if matchesLeft {
-                return WindowSlotLocation(displayID: display.id, slot: .leftHalf)
-            }
-
-            let matchesRight =
-                abs(frame.maxX - rightTarget.maxX) <= edgeTolerance
-                && abs(frame.width - rightTarget.width) <= edgeTolerance
-            if matchesRight {
-                return WindowSlotLocation(displayID: display.id, slot: .rightHalf)
-            }
+        // Check each zone in the active screen layout.
+        if let matchIndex = LayoutNavigation.matchingZoneIndex(
+            for: frame,
+            in: visible,
+            zones: layout.zones,
+            edgeTolerance: edgeTolerance,
+            heightTolerance: heightTolerance
+        ) {
+            return WindowSlotLocation(displayID: display.id, slot: .zone(layout.zones[matchIndex]))
         }
 
         return WindowSlotLocation(displayID: display.id, slot: .floating)
     }
 
-    /// Returns only windows parked in `targetLocation` (excluding minimized/hidden windows that aren't currently visible in the slot).
+    /// Returns only windows parked in `targetLocation` (excluding minimized/hidden windows).
     public static func windows(
         in targetLocation: WindowSlotLocation,
         from items: [SwitcherItem]

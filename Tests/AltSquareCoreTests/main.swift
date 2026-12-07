@@ -223,39 +223,42 @@ run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display 
     let full27 = SnapGeometry.targetFrame(for: .fullscreen, in: monitor27.visibleFrame)
     let leftLaptop = SnapGeometry.targetFrame(for: .leftHalf, in: laptopDisplay.visibleFrame)
 
+    let leftZone = ScreenLayoutPreset.halves.zones[0]
+    let rightZone = ScreenLayoutPreset.halves.zones[1]
+
     // Exact snaps on negative-Y 27" monitor
     expectEqual(
-        WindowSlotClassifier.classify(frame: left27, in: displays),
-        WindowSlotLocation(displayID: monitor27.id, slot: .leftHalf)
+        WindowSlotClassifier.classify(frame: left27, in: displays, layout: .halves),
+        WindowSlotLocation(displayID: monitor27.id, slot: .zone(leftZone))
     )
     expectEqual(
-        WindowSlotClassifier.classify(frame: right27, in: displays),
-        WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf)
+        WindowSlotClassifier.classify(frame: right27, in: displays, layout: .halves),
+        WindowSlotLocation(displayID: monitor27.id, slot: .zone(rightZone))
     )
     expectEqual(
-        WindowSlotClassifier.classify(frame: full27, in: displays),
+        WindowSlotClassifier.classify(frame: full27, in: displays, layout: .halves),
         WindowSlotLocation(displayID: monitor27.id, slot: .fullscreen)
     )
 
     // Terminal-style window slightly shorter than visibleFrame height still matches Right Half
     let terminalRight = CGRect(x: right27.minX, y: right27.minY, width: right27.width, height: right27.height - 18)
     expectEqual(
-        WindowSlotClassifier.classify(frame: terminalRight, in: displays),
-        WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf),
+        WindowSlotClassifier.classify(frame: terminalRight, in: displays, layout: .halves),
+        WindowSlotLocation(displayID: monitor27.id, slot: .zone(rightZone)),
         "character-cell height tolerance"
     )
 
     // Floating centered window
     let floating = CGRect(x: 1900, y: -200, width: 900, height: 700)
     expectEqual(
-        WindowSlotClassifier.classify(frame: floating, in: displays),
+        WindowSlotClassifier.classify(frame: floating, in: displays, layout: .halves),
         WindowSlotLocation(displayID: monitor27.id, slot: .floating)
     )
 
     // Filtering isolates per-display slots (Left Half on laptop != Left Half on 27")
-    let slotLeft27 = WindowSlotLocation(displayID: monitor27.id, slot: .leftHalf)
-    let slotRight27 = WindowSlotLocation(displayID: monitor27.id, slot: .rightHalf)
-    let slotLeftLaptop = WindowSlotClassifier.classify(frame: leftLaptop, in: displays)!
+    let slotLeft27 = WindowSlotLocation(displayID: monitor27.id, slot: .zone(leftZone))
+    let slotRight27 = WindowSlotLocation(displayID: monitor27.id, slot: .zone(rightZone))
+    let slotLeftLaptop = WindowSlotClassifier.classify(frame: leftLaptop, in: displays, layout: .halves)!
 
     let items = [
         SwitcherItem(id: "editor", pid: 1, windowID: 1, appName: "Editor", title: "Code", isMinimized: false, isHidden: false, slotLocation: slotLeft27),
@@ -267,6 +270,15 @@ run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display 
 
     let rightStack = WindowSlotClassifier.windows(in: slotRight27, from: items)
     expectEqual(rightStack.map(\.id), ["chrome", "term"], "excludes minimized & other slots/displays")
+
+    // Thirds layout classification
+    let centerThird = ScreenLayoutPreset.thirds.zones[1]
+    let centerFrame = centerThird.frame(in: monitor27.visibleFrame)
+    expectEqual(
+        WindowSlotClassifier.classify(frame: centerFrame, in: displays, layout: .thirds),
+        WindowSlotLocation(displayID: monitor27.id, slot: .zone(centerThird)),
+        "classifies center third"
+    )
 }
 
 run("HoverActivationGate ignores resting cursor until movement threshold, and SwitcherState.remove keeps selection valid") {
@@ -293,19 +305,54 @@ run("HoverActivationGate ignores resting cursor until movement threshold, and Sw
     expectEqual(state.isVisible, false)
 }
 
-run("DragSnapZone follows preset Left/Right halves across full usable height and uses menu bar for Fullscreen") {
-    let visible = monitor27.visibleFrame // x: 1512..4072 (midX: 2792), y: -433..982
+run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, and LayoutNavigation cycles 3+ zones") {
+    let visible = monitor27.visibleFrame // x: 1512..4072 (w=2560, not divisible by 3), y: -433..982
 
-    // Dragging a titlebar near the top of a maximized window stays Left/Right (never hijacks to Fullscreen)
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 1700, y: -420), in: visible), .leftHalf, "top-left titlebar -> leftHalf")
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 3800, y: -420), in: visible), .rightHalf, "top-right titlebar -> rightHalf")
+    // Thirds tile flush with zero gaps or overlaps on 2560px width
+    let thirds = ScreenLayoutPreset.thirds.zones.map { $0.frame(in: visible) }
+    expectEqual(thirds[0].minX, visible.minX)
+    expectEqual(thirds[0].maxX, thirds[1].minX, "third 0->1 flush")
+    expectEqual(thirds[1].maxX, thirds[2].minX, "third 1->2 flush")
+    expectEqual(thirds[2].maxX, visible.maxX)
+    expectEqual(thirds[0].width + thirds[1].width + thirds[2].width, visible.width)
 
-    // Mid-screen left / right
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 2000, y: 100), in: visible), .leftHalf, "left zone")
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 3200, y: 100), in: visible), .rightHalf, "right zone")
+    // Quadrants tile flush 2x2
+    let quads = ScreenLayoutPreset.quadrants.zones.map { $0.frame(in: visible) }
+    expectEqual(quads[0].maxX, quads[1].minX)
+    expectEqual(quads[0].maxY, quads[2].minY)
+    expectEqual(quads[3].maxX, visible.maxX)
+    expectEqual(quads[3].maxY, visible.maxY)
 
-    // Pushing deliberately up into the menu bar strip (< visible.minY) -> Fullscreen
-    expectEqual(DragSnapZone.action(for: CGPoint(x: 2500, y: -445), in: visible), .fullscreen, "menu bar -> fullscreen")
+    // DragSnapZone on Halves stays Left/Right near titlebars and uses menu bar for Fullscreen
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 1700, y: -420), in: visible, layout: .halves), .zone(ScreenLayoutPreset.halves.zones[0]))
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 3800, y: -420), in: visible, layout: .halves), .zone(ScreenLayoutPreset.halves.zones[1]))
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 2500, y: -445), in: visible, layout: .halves), .fullscreen)
+
+    // DragSnapZone on Quadrants hits bottom-right accurately
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 3600, y: 700), in: visible, layout: .quadrants), .zone(ScreenLayoutPreset.quadrants.zones[3]))
+
+    // LayoutNavigation on 3-zone Thirds cycles forward/backward
+    let t0 = ScreenLayoutPreset.thirds.zones[0]
+    let t1 = ScreenLayoutPreset.thirds.zones[1]
+    let t2 = ScreenLayoutPreset.thirds.zones[2]
+    expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t0.frame(in: visible), in: visible, layout: .thirds), .zone(t1))
+    expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t1.frame(in: visible), in: visible, layout: .thirds), .zone(t2))
+    expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t2.frame(in: visible), in: visible, layout: .thirds), .zone(t0), "wraps around")
+    expectEqual(LayoutNavigation.resolveTarget(for: .leftHalf, currentFrame: t0.frame(in: visible), in: visible, layout: .thirds), .zone(t2), "wraps backward")
+
+    // Enabled layouts config defaults to [.halves], enforces >= 1 enabled, and falls back if active unchecked
+    var cfg = ShortcutBindings.defaults
+    expectEqual(cfg.activeScreenLayout, .halves)
+    expectEqual(cfg.enabledScreenLayouts, [.halves])
+    expectEqual(cfg.settingScreenLayout(.halves, enabled: false).enabledScreenLayouts, [.halves], "cannot disable last layout")
+
+    cfg = cfg.settingScreenLayout(.twoThirdsLeft, enabled: true)
+    expectEqual(cfg.enabledScreenLayouts, [.halves, .twoThirdsLeft])
+    cfg = cfg.settingActiveScreenLayout(.twoThirdsLeft)
+    expectEqual(cfg.activeScreenLayout, .twoThirdsLeft)
+    cfg = cfg.settingScreenLayout(.twoThirdsLeft, enabled: false)
+    expectEqual(cfg.activeScreenLayout, .halves, "falls back to remaining enabled layout")
+    expectEqual(cfg.enabledScreenLayouts, [.halves])
 }
 
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")

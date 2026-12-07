@@ -79,7 +79,13 @@ final class WindowSwitcherController {
             activeSlotFilter = nil
             entries = allEntries
             state.replaceItems(entries.map(\.item), preserving: currentID)
-            hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: nil)
+            hud.show(
+                entries: entries,
+                selectedIndex: state.selectedIndex,
+                layout: activeLayout,
+                screenLayout: shortcutStore.bindings.activeScreenLayout,
+                headerText: nil
+            )
             onHUDStateChanged?(true, hud.currentAXFrame)
             startThumbnailsForSession()
             return
@@ -102,7 +108,13 @@ final class WindowSwitcherController {
         entries = filteredEntries
         state.replaceItems(entries.map(\.item), preserving: currentID)
         let header = "\(location.slot.stackTitle) · \(entries.count) window\(entries.count == 1 ? "" : "s") (S for all)"
-        hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: header)
+        hud.show(
+            entries: entries,
+            selectedIndex: state.selectedIndex,
+            layout: activeLayout,
+            screenLayout: shortcutStore.bindings.activeScreenLayout,
+            headerText: header
+        )
         onHUDStateChanged?(true, hud.currentAXFrame)
         startThumbnailsForSession()
     }
@@ -115,8 +127,8 @@ final class WindowSwitcherController {
         step(backwards: true)
     }
 
-    /// Commits the highlighted window, focusing it and optionally snapping it onto the HUD's monitor.
-    func commitCurrent(snappingTo snapAction: SnapAction? = nil) {
+    /// Commits the highlighted window, focusing it and optionally snapping it to a `SnapTarget`.
+    func commitCurrent(target snapTarget: SnapTarget? = nil) {
         guard state.isVisible else { return }
         stopPreviewTasks()
 
@@ -133,8 +145,8 @@ final class WindowSwitcherController {
             return
         }
 
-        if let snapAction {
-            print("[altSquare] Switcher -> \(entry.item.appName): \(entry.item.displayTitle) [\(snapAction.displayName)]")
+        if let snapTarget {
+            print("[altSquare] Switcher -> \(entry.item.appName): \(entry.item.displayTitle) [\(snapTarget.displayName)]")
         } else {
             print("[altSquare] Switcher -> \(entry.item.appName): \(entry.item.displayTitle)")
         }
@@ -142,7 +154,7 @@ final class WindowSwitcherController {
 
         registry.focus(entry)
 
-        if let snapAction {
+        if let snapTarget {
             let captured = CapturedWindow(
                 window: entry.axElement,
                 appElement: AXUIElementCreateApplication(entry.item.pid),
@@ -153,7 +165,7 @@ final class WindowSwitcherController {
             if needsRestoreDelay {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                     self?.windowController.perform(
-                        snapAction,
+                        snapTarget,
                         on: captured,
                         targetDisplay: targetDisplay,
                         raiseAfterSnap: true
@@ -161,13 +173,39 @@ final class WindowSwitcherController {
                 }
             } else {
                 windowController.perform(
-                    snapAction,
+                    snapTarget,
                     on: captured,
                     targetDisplay: targetDisplay,
                     raiseAfterSnap: true
                 )
             }
         }
+    }
+
+    /// Commits the highlighted window snapped to a `SnapAction` resolved against the active screen layout.
+    func commitCurrent(snappingTo snapAction: SnapAction?) {
+        guard let snapAction else {
+            commitCurrent(target: nil)
+            return
+        }
+        let zones = shortcutStore.bindings.activeScreenLayout.zones
+        let target: SnapTarget
+        switch snapAction {
+        case .fullscreen:
+            target = .fullscreen
+        case .leftHalf:
+            target = zones.first.map(SnapTarget.zone) ?? .fullscreen
+        case .rightHalf:
+            target = zones.last.map(SnapTarget.zone) ?? .fullscreen
+        }
+        commitCurrent(target: target)
+    }
+
+    /// Commits the highlighted window snapped directly into 0-based `zoneIndex` of the active screen layout.
+    func commitCurrent(zoneIndex: Int) {
+        let zones = shortcutStore.bindings.activeScreenLayout.zones
+        guard zones.indices.contains(zoneIndex) else { return }
+        commitCurrent(target: .zone(zones[zoneIndex]))
     }
 
     func commit(index: Int, snappingTo snapAction: SnapAction? = nil) {
@@ -212,6 +250,7 @@ final class WindowSwitcherController {
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
+            screenLayout: shortcutStore.bindings.activeScreenLayout,
             headerText: header,
             resetHoverGate: false
         )
@@ -255,6 +294,7 @@ final class WindowSwitcherController {
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
+            screenLayout: shortcutStore.bindings.activeScreenLayout,
             headerText: header,
             resetHoverGate: false
         )
@@ -279,7 +319,8 @@ final class WindowSwitcherController {
     // MARK: - Opening & Stepping
 
     private func openHUD(slotOnly: Bool, backwards: Bool) {
-        let discovered = registry.listWindows()
+        let screenLayout = shortcutStore.bindings.activeScreenLayout
+        let discovered = registry.listWindows(layout: screenLayout)
         guard !discovered.isEmpty else {
             onHUDStateChanged?(false, nil)
             return
@@ -314,7 +355,13 @@ final class WindowSwitcherController {
         }
 
         activeLayout = shortcutStore.bindings.switcherLayout
-        hud.show(entries: entries, selectedIndex: state.selectedIndex, layout: activeLayout, headerText: headerText)
+        hud.show(
+            entries: entries,
+            selectedIndex: state.selectedIndex,
+            layout: activeLayout,
+            screenLayout: screenLayout,
+            headerText: headerText
+        )
         onHUDStateChanged?(true, hud.currentAXFrame)
         startThumbnailsForSession()
     }

@@ -56,6 +56,16 @@ final class ShortcutStore {
         save()
     }
 
+    func setActiveScreenLayout(_ layout: ScreenLayoutPreset) {
+        bindings = bindings.settingActiveScreenLayout(layout)
+        save()
+    }
+
+    func setScreenLayout(_ layout: ScreenLayoutPreset, enabled: Bool) {
+        bindings = bindings.settingScreenLayout(layout, enabled: enabled)
+        save()
+    }
+
     func resetToDefaults() {
         bindings = .defaults
         save()

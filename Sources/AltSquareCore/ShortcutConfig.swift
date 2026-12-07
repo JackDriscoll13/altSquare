@@ -144,26 +144,35 @@ public struct SwitcherGridMetrics: Equatable, Sendable {
     }
 }
 
-/// Complete persisted shortcut & switcher configuration for altSquare.
+/// Complete persisted shortcut, switcher, and screen layout configuration for altSquare.
 public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var snapShortcuts: [SnapAction: KeyShortcut]
     public var throwModifier: ThrowModifierPreset
     public var switcherLayout: SwitcherLayout
+    public var activeScreenLayout: ScreenLayoutPreset
+    public var enabledScreenLayouts: [ScreenLayoutPreset]
 
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
         throwModifier: ThrowModifierPreset,
-        switcherLayout: SwitcherLayout = .horizontalThumbnails
+        switcherLayout: SwitcherLayout = .horizontalThumbnails,
+        activeScreenLayout: ScreenLayoutPreset = .halves,
+        enabledScreenLayouts: [ScreenLayoutPreset] = [.halves]
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
         self.switcherLayout = switcherLayout
+        self.activeScreenLayout = activeScreenLayout
+        let normalized = Self.normalizeEnabledLayouts(enabledScreenLayouts, ensuringActive: activeScreenLayout)
+        self.enabledScreenLayouts = normalized
     }
 
     private enum CodingKeys: String, CodingKey {
         case snapShortcuts
         case throwModifier
         case switcherLayout
+        case activeScreenLayout
+        case enabledScreenLayouts
     }
 
     public init(from decoder: Decoder) throws {
@@ -171,6 +180,10 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         snapShortcuts = try container.decode([SnapAction: KeyShortcut].self, forKey: .snapShortcuts)
         throwModifier = try container.decode(ThrowModifierPreset.self, forKey: .throwModifier)
         switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
+        let decodedActive = try container.decodeIfPresent(ScreenLayoutPreset.self, forKey: .activeScreenLayout) ?? .halves
+        let decodedEnabled = try container.decodeIfPresent([ScreenLayoutPreset].self, forKey: .enabledScreenLayouts) ?? [.halves]
+        activeScreenLayout = decodedActive
+        enabledScreenLayouts = Self.normalizeEnabledLayouts(decodedEnabled, ensuringActive: decodedActive)
     }
 
     public static let defaults = ShortcutBindings(
@@ -180,8 +193,48 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             .fullscreen: KeyShortcut(keyCode: KeyShortcut.returnKeyCode, modifiers: [.command, .option]),
         ],
         throwModifier: .commandOption,
-        switcherLayout: .horizontalThumbnails
+        switcherLayout: .horizontalThumbnails,
+        activeScreenLayout: .halves,
+        enabledScreenLayouts: [.halves]
     )
+
+    /// Returns updated bindings with `preset` set as the active layout (and ensures it is enabled in the menu bar).
+    public func settingActiveScreenLayout(_ preset: ScreenLayoutPreset) -> ShortcutBindings {
+        var copy = self
+        copy.activeScreenLayout = preset
+        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(copy.enabledScreenLayouts, ensuringActive: preset)
+        return copy
+    }
+
+    /// Toggles whether `preset` appears in the menu bar dropdown while guaranteeing at least one layout remains enabled.
+    public func settingScreenLayout(_ preset: ScreenLayoutPreset, enabled: Bool) -> ShortcutBindings {
+        var copy = self
+        var set = Set(copy.enabledScreenLayouts)
+        if enabled {
+            set.insert(preset)
+        } else {
+            guard set.count > 1 || !set.contains(preset) else {
+                // Never allow zero enabled layouts.
+                return copy
+            }
+            set.remove(preset)
+        }
+        let ordered = ScreenLayoutPreset.allCases.filter { set.contains($0) }
+        copy.enabledScreenLayouts = ordered.isEmpty ? [.halves] : ordered
+        if !copy.enabledScreenLayouts.contains(copy.activeScreenLayout) {
+            copy.activeScreenLayout = copy.enabledScreenLayouts[0]
+        }
+        return copy
+    }
+
+    private static func normalizeEnabledLayouts(
+        _ layouts: [ScreenLayoutPreset],
+        ensuringActive active: ScreenLayoutPreset
+    ) -> [ScreenLayoutPreset] {
+        var set = Set(layouts)
+        set.insert(active)
+        return ScreenLayoutPreset.allCases.filter { set.contains($0) }
+    }
 
     public func shortcut(for action: SnapAction) -> KeyShortcut? {
         snapShortcuts[action]

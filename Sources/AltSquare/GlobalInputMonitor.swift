@@ -11,6 +11,7 @@ private enum TapDispatchEvent: Sendable {
     case switcherStepForward
     case switcherStepBackward
     case switcherCommit(SnapAction?)
+    case switcherCommitZone(Int)
     case switcherCancel
     case snapAction(SnapAction)
     case throwBegin(CGPoint)
@@ -229,6 +230,20 @@ private final class EventTapWorker: @unchecked Sendable {
                         state.isSwitcherActive = false
                         state.hudAXFrame = nil
                         return (true, .switcherCommit(.fullscreen))
+                    case kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4:
+                        let zoneIndex: Int
+                        switch Int(code) {
+                        case kVK_ANSI_1: zoneIndex = 0
+                        case kVK_ANSI_2: zoneIndex = 1
+                        case kVK_ANSI_3: zoneIndex = 2
+                        default: zoneIndex = 3
+                        }
+                        if state.bindings.activeScreenLayout.zones.indices.contains(zoneIndex) {
+                            state.isSwitcherActive = false
+                            state.hudAXFrame = nil
+                            return (true, .switcherCommitZone(zoneIndex))
+                        }
+                        return (true, nil)
                     case kVK_Return, kVK_ANSI_KeypadEnter:
                         state.isSwitcherActive = false
                         state.hudAXFrame = nil
@@ -377,7 +392,7 @@ final class GlobalInputMonitor {
         var hasWindowMoved: Bool
         var lastCursorLocation: CGPoint
         var lastModifiers: ModifierFlags
-        var previewAction: SnapAction?
+        var previewTarget: SnapTarget?
         var previewDisplay: DisplayInfo?
     }
 
@@ -515,13 +530,17 @@ final class GlobalInputMonitor {
         case let .switcherCommit(snapAction):
             switcherController.commitCurrent(snappingTo: snapAction)
 
+        case let .switcherCommitZone(zoneIndex):
+            switcherController.commitCurrent(zoneIndex: zoneIndex)
+
         case .switcherCancel:
             switcherController.cancel()
 
         case let .snapAction(action):
-            print("[altSquare] Hotkey fired: \(action.displayName)")
+            let layout = shortcutStore.bindings.activeScreenLayout
+            print("[altSquare] Hotkey fired: \(action.displayName) [layout: \(layout.displayName)]")
             fflush(stdout)
-            windowController.perform(action)
+            windowController.perform(action, layout: layout)
 
         case let .throwBegin(location):
             beginThrow(at: location)
@@ -625,8 +644,18 @@ final class GlobalInputMonitor {
         }
 
         if let action = ThrowGesture.action(from: throwState.cursorOrigin, to: location) {
-            let targetFrame = SnapGeometry.targetFrame(for: action, in: throwState.targetDisplay.visibleFrame)
-            previewOverlay.show(axFrame: targetFrame, action: action)
+            let layout = shortcutStore.bindings.activeScreenLayout
+            let target: SnapTarget
+            switch action {
+            case .fullscreen:
+                target = .fullscreen
+            case .leftHalf:
+                target = layout.zones.first.map(SnapTarget.zone) ?? .fullscreen
+            case .rightHalf:
+                target = layout.zones.last.map(SnapTarget.zone) ?? .fullscreen
+            }
+            let targetFrame = target.frame(in: throwState.targetDisplay.visibleFrame)
+            previewOverlay.show(axFrame: targetFrame, title: target.displayName)
         } else {
             previewOverlay.hide()
         }
@@ -649,7 +678,8 @@ final class GlobalInputMonitor {
                 finalAction,
                 on: throwState.capturedWindow,
                 targetDisplay: finalDisplay,
-                raiseAfterSnap: true
+                raiseAfterSnap: true,
+                layout: shortcutStore.bindings.activeScreenLayout
             )
         }
 
@@ -689,7 +719,7 @@ final class GlobalInputMonitor {
             hasWindowMoved: false,
             lastCursorLocation: location,
             lastModifiers: modifiers,
-            previewAction: nil,
+            previewTarget: nil,
             previewDisplay: nil
         )
     }
@@ -737,7 +767,7 @@ final class GlobalInputMonitor {
 
     private func updatePassivePreview(for drag: inout PassiveTitlebarDrag) {
         guard drag.hasWindowMoved, drag.lastModifiers == [.option] else {
-            drag.previewAction = nil
+            drag.previewTarget = nil
             drag.previewDisplay = nil
             if activeThrow == nil {
                 previewOverlay.hide()
@@ -746,18 +776,22 @@ final class GlobalInputMonitor {
         }
 
         guard let display = DisplayProvider.display(containing: drag.lastCursorLocation) else {
-            drag.previewAction = nil
+            drag.previewTarget = nil
             drag.previewDisplay = nil
             previewOverlay.hide()
             return
         }
 
-        let action = DragSnapZone.action(for: drag.lastCursorLocation, in: display.visibleFrame)
-        drag.previewAction = action
+        let layout = shortcutStore.bindings.activeScreenLayout
+        let target = DragSnapZone.target(for: drag.lastCursorLocation, in: display.visibleFrame, layout: layout)
+        drag.previewTarget = target
         drag.previewDisplay = display
 
-        let targetFrame = SnapGeometry.targetFrame(for: action, in: display.visibleFrame)
-        previewOverlay.show(axFrame: targetFrame, action: action)
+        previewOverlay.showLayoutZones(
+            displayVisibleAXFrame: display.visibleFrame,
+            layout: layout,
+            highlightedTarget: target
+        )
     }
 
     private func endPassiveDrag(at location: CGPoint, modifiers: ModifierFlags) {
@@ -771,15 +805,16 @@ final class GlobalInputMonitor {
         guard drag.hasWindowMoved, modifiers == [.option] else { return }
         guard let display = DisplayProvider.display(containing: location) ?? drag.previewDisplay else { return }
 
-        let action = DragSnapZone.action(for: location, in: display.visibleFrame)
+        let layout = shortcutStore.bindings.activeScreenLayout
+        let target = DragSnapZone.target(for: location, in: display.visibleFrame, layout: layout)
         let captured = drag.capturedWindow
 
         // Brief settle delay lets macOS finish its native titlebar drag release before AX snaps the window.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-            print("[altSquare] Option-Drag Snap: \(captured.appName) -> \(action.displayName)")
+            print("[altSquare] Option-Drag Snap: \(captured.appName) -> \(target.displayName)")
             fflush(stdout)
             self?.windowController.perform(
-                action,
+                target,
                 on: captured,
                 targetDisplay: display,
                 raiseAfterSnap: true

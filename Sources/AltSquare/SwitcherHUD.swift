@@ -536,12 +536,20 @@ final class SwitcherHUD {
         entries: [LiveWindowEntry],
         selectedIndex: Int,
         layout: SwitcherLayout,
+        screenLayout: ScreenLayoutPreset = .halves,
         headerText: String? = nil,
         resetHoverGate: Bool = true
     ) {
         currentLayout = layout
         if resetHoverGate {
             hoverGate.reset(anchor: NSEvent.mouseLocation)
+        }
+
+        let zoneCount = screenLayout.zones.count
+        if zoneCount > 2 {
+            footerLabel.stringValue = "1–\(zoneCount) Zones   ·   ← First   ·   → Last   ·   F Full   ·   S Slot   ·   ⎋ Cancel"
+        } else {
+            footerLabel.stringValue = "← \(screenLayout.zones.first?.displayName ?? "Left")   ·   → \(screenLayout.zones.last?.displayName ?? "Right")   ·   F Full   ·   S Slot   ·   ⎋ Cancel"
         }
 
         let hasHeader = (headerText != nil && !(headerText?.isEmpty ?? true))
@@ -670,8 +678,8 @@ final class SwitcherHUD {
         previewTitleLabel.stringValue = entry.item.displayTitle
 
         var metaParts = [entry.item.appName]
-        if let badge = entry.item.slotLocation?.slot.shortBadge {
-            metaParts.append(badge)
+        if let slot = entry.item.slotLocation?.slot, slot.isSnappedSlot {
+            metaParts.append(slot.displayName)
         }
         if let frame = entry.frame {
             metaParts.append("\(Int(frame.width))×\(Int(frame.height))")

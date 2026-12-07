@@ -23,17 +23,17 @@ To see console logs directly in your terminal while testing:
 ./build/AltSquare.app/Contents/MacOS/AltSquare
 ```
 
-## Default Shortcuts, Window Throw & Switcher
+## Default Shortcuts, Screen Layouts, Window Throw & Switcher
 
-All snap shortcuts, the Window Throw modifier, and the Switcher HUD layout (**Vertical + Preview**, **Horizontal Thumbnails**, or **Compact List**) can be customized via the menu bar or **Shortcuts…**.
+All snap shortcuts, enabled **Screen Layouts** (**Halves** by default; enable **Two-Thirds Left/Right**, **Thirds**, or **Quadrants** in **Settings… → Screen Layouts**), the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be customized via the menu bar or **Settings…**.
 
-| Action | Default Shortcut | Window Throw |
+| Action | Default Shortcut | Mouse / Drag |
 | --- | --- | --- |
-| Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`←` Left Half, `→` Right Half, `F` Fullscreen, `S` Slot Stack, `Esc` cancel) | — |
+| Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`1–4` Zones, `←`/`→`, `F` Full, `S` Slot Stack, `Esc` cancel) | Hover to select, `×`/`−` to close/minimize |
 | Slot Stack Switcher (Same Slot Only) | `Opt + \`` (`Opt + Shift + \`` backwards) | — |
-| Left Half | `Cmd + Opt + ←` | `Cmd + Opt` + click & drag **left** (or titlebar drag + hold `Opt` on left half) |
-| Right Half | `Cmd + Opt + →` | `Cmd + Opt` + click & drag **right** (or titlebar drag + hold `Opt` on right half) |
-| Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + click & drag **up** (or titlebar drag + hold `Opt` up into the menu bar) |
+| Left / Previous Zone | `Cmd + Opt + ←` | `Cmd + Opt` + drag **left**, or titlebar drag + hold `Opt` |
+| Right / Next Zone | `Cmd + Opt + →` | `Cmd + Opt` + drag **right**, or titlebar drag + hold `Opt` |
+| Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + drag **up**, or titlebar drag + hold `Opt` into menu bar |
 
 *(Drag downward or stay near the click point to freely move the window without snapping. Quit AltTab while testing `Opt + Tab` so both apps don't intercept the same shortcut.)*
 

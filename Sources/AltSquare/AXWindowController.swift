@@ -15,8 +15,9 @@ final class AXWindowController {
     /// Strict timeout (seconds) on every AX IPC call so a hung app can never stall altSquare.
     private static let axTimeoutSeconds: Float = 0.15
 
-    /// Performs a snap action on the currently focused window of the frontmost app.
-    func perform(_ action: SnapAction) {
+    /// Performs a keyboard snap action on the focused window using the active `ScreenLayoutPreset`
+    /// (Left/Right on 2-zone layouts; cycles zones on 3–4 zone layouts).
+    func perform(_ action: SnapAction, layout: ScreenLayoutPreset = .halves) {
         guard Permissions.isAccessibilityGranted else {
             print("[altSquare] Ignoring \(action.displayName): Accessibility permission not granted.")
             fflush(stdout)
@@ -39,7 +40,18 @@ final class AXWindowController {
             pid: app.processIdentifier,
             appName: app.localizedName ?? "Unknown App"
         )
-        perform(action, on: captured, targetDisplay: nil, raiseAfterSnap: false)
+
+        guard let currentFrame = readFrame(of: window) else { return }
+        let displays = DisplayProvider.currentDisplays()
+        guard let display = SnapGeometry.display(containing: currentFrame, in: displays) else { return }
+
+        let target = LayoutNavigation.resolveTarget(
+            for: action,
+            currentFrame: currentFrame,
+            in: display.visibleFrame,
+            layout: layout
+        )
+        perform(target, on: captured, targetDisplay: display, raiseAfterSnap: false)
     }
 
     /// Finds the window underneath `axPoint` (in AX top-left coordinates), skipping altSquare itself and the Desktop/Dock.
@@ -130,9 +142,9 @@ final class AXWindowController {
         }
     }
 
-    /// Performs `action` on a specific `CapturedWindow`, optionally targeting a specific display and raising it.
+    /// Performs a concrete `SnapTarget` (layout zone or Fullscreen) on a specific `CapturedWindow`.
     func perform(
-        _ action: SnapAction,
+        _ target: SnapTarget,
         on captured: CapturedWindow,
         targetDisplay: DisplayInfo?,
         raiseAfterSnap: Bool
@@ -160,12 +172,44 @@ final class AXWindowController {
             display = detected
         }
 
-        let targetFrame = SnapGeometry.targetFrame(for: action, in: display.visibleFrame)
+        let targetFrame = target.frame(in: display.visibleFrame)
         applyFrame(targetFrame, to: captured.window, in: captured.appElement, clampBounds: display.visibleFrame)
 
         if raiseAfterSnap {
             raise(captured)
         }
+    }
+
+    /// Performs a legacy `SnapAction` (Left/Right/Fullscreen) on a specific `CapturedWindow` using `layout`.
+    func perform(
+        _ action: SnapAction,
+        on captured: CapturedWindow,
+        targetDisplay: DisplayInfo?,
+        raiseAfterSnap: Bool,
+        layout: ScreenLayoutPreset = .halves
+    ) {
+        guard let currentFrame = readFrame(of: captured.window) else { return }
+        let display: DisplayInfo
+        if let targetDisplay {
+            display = targetDisplay
+        } else {
+            let displays = DisplayProvider.currentDisplays()
+            guard let detected = SnapGeometry.display(containing: currentFrame, in: displays) else {
+                return
+            }
+            display = detected
+        }
+
+        let target: SnapTarget
+        switch action {
+        case .fullscreen:
+            target = .fullscreen
+        case .leftHalf:
+            target = layout.zones.first.map(SnapTarget.zone) ?? .fullscreen
+        case .rightHalf:
+            target = layout.zones.last.map(SnapTarget.zone) ?? .fullscreen
+        }
+        perform(target, on: captured, targetDisplay: display, raiseAfterSnap: raiseAfterSnap)
     }
 
     // MARK: - AX Quirk-Aware Frame Application
