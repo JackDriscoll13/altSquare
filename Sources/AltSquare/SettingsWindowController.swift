@@ -21,6 +21,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var shortcutsView: NSView?
 
     private var layoutRows: [ScreenLayoutPreset: LayoutPresetRowView] = [:]
+    private var displayPickerContainer: NSView?
+    private var displayPickerControl: NSSegmentedControl?
+    private var connectedDisplays: [DisplayInfo] = []
+    private var selectedDisplayID: String?
 
     private var recorderButtons: [SnapAction: NSButton] = [:]
     private var throwModifierPopup: NSPopUpButton?
@@ -31,8 +35,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var recordingAction: SnapAction?
     private var keyMonitor: Any?
 
-    private static let windowWidth: CGFloat = 460
-    private static let layoutsHeight: CGFloat = 466
+    private static let windowWidth: CGFloat = 472
+    private static let layoutsHeightSingleDisplay: CGFloat = 576
+    private static let layoutsHeightMultiDisplay: CGFloat = 612
     private static let shortcutsHeight: CGFloat = 356
 
     init(
@@ -48,6 +53,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             buildWindow()
         }
+        refreshDisplays()
         selectTab(tab, animated: false)
         refreshUI()
         NSApplication.shared.activate()
@@ -67,7 +73,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeight),
+            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeightSingleDisplay),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -147,12 +153,29 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Click a layout to make it active. Use the switches to choose which presets appear in the menu bar.")
+        let subtitle = NSTextField(wrappingLabelWithString: "Choose a layout per monitor. Zones are numbered continuously left-to-right across all connected displays.")
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
         subtitle.preferredMaxLayoutWidth = Self.windowWidth - 40
         stack.addArrangedSubview(subtitle)
         subtitle.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        let pickerContainer = NSView()
+        pickerContainer.translatesAutoresizingMaskIntoConstraints = false
+        let picker = NSSegmentedControl(labels: ["Display 1"], trackingMode: .selectOne, target: self, action: #selector(displayPickerChanged(_:)))
+        picker.segmentStyle = .rounded
+        picker.translatesAutoresizingMaskIntoConstraints = false
+        pickerContainer.addSubview(picker)
+        NSLayoutConstraint.activate([
+            picker.leadingAnchor.constraint(equalTo: pickerContainer.leadingAnchor),
+            picker.trailingAnchor.constraint(equalTo: pickerContainer.trailingAnchor),
+            picker.topAnchor.constraint(equalTo: pickerContainer.topAnchor, constant: 2),
+            picker.bottomAnchor.constraint(equalTo: pickerContainer.bottomAnchor, constant: -2),
+        ])
+        displayPickerContainer = pickerContainer
+        displayPickerControl = picker
+        stack.addArrangedSubview(pickerContainer)
+        pickerContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let columnHeaders = NSStackView()
         columnHeaders.orientation = .horizontal
@@ -178,8 +201,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let row = LayoutPresetRowView(
                 preset: preset,
                 onActivate: { [weak self] in
-                    self?.shortcutStore.setActiveScreenLayout(preset)
-                    self?.refreshUI()
+                    guard let self else { return }
+                    if let displayID = self.selectedDisplayID {
+                        self.shortcutStore.setScreenLayout(preset, forDisplayID: displayID)
+                    } else {
+                        self.shortcutStore.setActiveScreenLayout(preset)
+                    }
+                    self.refreshUI()
                 },
                 onToggleEnabled: { [weak self] enabled in
                     self?.shortcutStore.setScreenLayout(preset, enabled: enabled)
@@ -389,7 +417,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         ])
 
         if let win = window {
-            let targetHeight = (tab == .layouts) ? Self.layoutsHeight : Self.shortcutsHeight
+            let layoutsHeight = connectedDisplays.count > 1
+                ? Self.layoutsHeightMultiDisplay
+                : Self.layoutsHeightSingleDisplay
+            let targetHeight = (tab == .layouts) ? layoutsHeight : Self.shortcutsHeight
             var frame = win.frame
             let delta = targetHeight - frame.size.height
             frame.origin.y -= delta
@@ -398,18 +429,60 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private func refreshDisplays() {
+        connectedDisplays = DisplayProvider.currentDisplays()
+        if let current = selectedDisplayID, connectedDisplays.contains(where: { $0.id == current }) {
+            return
+        }
+        selectedDisplayID = connectedDisplays.first?.id
+    }
+
     // MARK: - Refresh & Shortcut Recording
 
     private func refreshUI() {
         let bindings = shortcutStore.bindings
         let enabledSet = Set(bindings.enabledScreenLayouts)
         let onlyOneEnabled = enabledSet.count <= 1
+        let allWorkspaceZones = DisplayProvider.workspaceZones(for: bindings)
+
+        // Update multi-monitor display picker with live continuous zone ranges (e.g. "Built-in (1)" | "DELL (2–3)").
+        let hasMultipleDisplays = connectedDisplays.count > 1
+        displayPickerContainer?.isHidden = !hasMultipleDisplays
+        if hasMultipleDisplays, let picker = displayPickerControl {
+            picker.segmentCount = connectedDisplays.count
+            for (idx, display) in connectedDisplays.enumerated() {
+                let range = WorkspaceZoneMap.numberRangeLabel(for: display.id, in: allWorkspaceZones)
+                let shortName = display.name.isEmpty ? "Display \(idx + 1)" : display.name
+                picker.setLabel("\(shortName) (\(range))", forSegment: idx)
+            }
+            if let selID = selectedDisplayID,
+               let selIdx = connectedDisplays.firstIndex(where: { $0.id == selID }) {
+                picker.selectedSegment = selIdx
+            } else {
+                picker.selectedSegment = 0
+                selectedDisplayID = connectedDisplays.first?.id
+            }
+        }
+
+        let currentDisplayLayout = bindings.screenLayout(forDisplayID: selectedDisplayID)
+        let startingZoneNumber: Int
+        if let selID = selectedDisplayID,
+           let firstZone = WorkspaceZoneMap.zones(on: selID, from: allWorkspaceZones).first {
+            startingZoneNumber = firstZone.globalNumber
+        } else {
+            startingZoneNumber = 1
+        }
 
         for preset in ScreenLayoutPreset.allCases {
             let isEnabled = enabledSet.contains(preset)
-            let isActive = (bindings.activeScreenLayout == preset)
+            let isActive = (currentDisplayLayout == preset)
             let canDisable = !(isEnabled && onlyOneEnabled)
-            layoutRows[preset]?.configure(isActive: isActive, isEnabled: isEnabled, canDisable: canDisable)
+            layoutRows[preset]?.configure(
+                isActive: isActive,
+                isEnabled: isEnabled,
+                canDisable: canDisable,
+                startingZoneNumber: startingZoneNumber
+            )
         }
 
         for action in SnapAction.allCases {
@@ -495,6 +568,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     @objc private func tabChanged(_ sender: NSSegmentedControl) {
         let tab = Tab(rawValue: sender.selectedSegment) ?? .layouts
         selectTab(tab, animated: true)
+    }
+
+    @objc private func displayPickerChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard connectedDisplays.indices.contains(idx) else { return }
+        selectedDisplayID = connectedDisplays[idx].id
+        refreshUI()
     }
 
     @objc private func recorderButtonClicked(_ sender: NSButton) {
@@ -635,7 +715,7 @@ private final class LayoutPresetRowView: NSView {
         }
     }
 
-    func configure(isActive: Bool, isEnabled: Bool, canDisable: Bool) {
+    func configure(isActive: Bool, isEnabled: Bool, canDisable: Bool, startingZoneNumber: Int) {
         if isActive {
             layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.11).cgColor
             layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6).cgColor
@@ -645,7 +725,7 @@ private final class LayoutPresetRowView: NSView {
             layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
             activeBadge.isHidden = true
         }
-        wireframeView.setActive(isActive)
+        wireframeView.configure(isActive: isActive, startingZoneNumber: startingZoneNumber)
         toggleSwitch.state = isEnabled ? .on : .off
         toggleSwitch.isEnabled = canDisable
     }
@@ -660,6 +740,7 @@ private final class LayoutPresetRowView: NSView {
 private final class LayoutWireframeView: NSView {
     private let preset: ScreenLayoutPreset
     private var isActive = false
+    private var startingZoneNumber = 1
 
     init(preset: ScreenLayoutPreset) {
         self.preset = preset
@@ -672,9 +753,10 @@ private final class LayoutWireframeView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    func setActive(_ active: Bool) {
-        guard isActive != active else { return }
+    func configure(isActive active: Bool, startingZoneNumber start: Int) {
+        guard isActive != active || startingZoneNumber != start else { return }
         isActive = active
+        startingZoneNumber = start
         needsDisplay = true
     }
 
@@ -717,7 +799,7 @@ private final class LayoutWireframeView: NSView {
             path.lineWidth = 1
             path.stroke()
 
-            let text = NSString(string: "\(zone.index + 1)")
+            let text = NSString(string: "\(startingZoneNumber + zone.index)")
             let size = text.size(withAttributes: attrs)
             let drawPoint = NSPoint(
                 x: rect.midX - size.width / 2,

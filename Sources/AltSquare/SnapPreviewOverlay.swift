@@ -93,7 +93,7 @@ final class SnapPreviewOverlay {
     private enum Mode: Equatable {
         case hidden
         case single(axFrame: CGRect, badge: String, subtitle: String?)
-        case layout(displayAXFrame: CGRect, preset: ScreenLayoutPreset, highlightedZoneID: String)
+        case layout(displayAXFrame: CGRect, zoneNumbers: [Int], highlightedZoneID: String)
     }
 
     private let panel: NSPanel
@@ -171,11 +171,11 @@ final class SnapPreviewOverlay {
         currentMode = nextMode
     }
 
-    /// Shows clean numbered outlines (`1`, `2`, `3`, `4`) of all zones in `layout` on `displayVisibleAXFrame`,
-    /// lighting up the hovered zone (or switching to Fullscreen preview if targeting Fullscreen).
+    /// Shows clean globally numbered outlines (e.g. `1` on laptop, `2` & `3` on 27" monitor)
+    /// for a display's zones, lighting up the hovered zone (or Fullscreen if targeting Fullscreen).
     func showLayoutZones(
         displayVisibleAXFrame: CGRect,
-        layout: ScreenLayoutPreset,
+        workspaceZonesOnDisplay: [WorkspaceZone],
         highlightedTarget: SnapTarget
     ) {
         switch highlightedTarget {
@@ -184,18 +184,19 @@ final class SnapPreviewOverlay {
             return
 
         case let .zone(activeZone):
+            let numbers = workspaceZonesOnDisplay.map(\.globalNumber)
             let nextMode = Mode.layout(
                 displayAXFrame: displayVisibleAXFrame,
-                preset: layout,
+                zoneNumbers: numbers,
                 highlightedZoneID: activeZone.id
             )
             if currentMode == nextMode && panel.isVisible {
                 return
             }
 
-            if case let .layout(existingFrame, existingPreset, _) = currentMode,
+            if case let .layout(existingFrame, existingNumbers, _) = currentMode,
                existingFrame == displayVisibleAXFrame,
-               existingPreset == layout,
+               existingNumbers == numbers,
                panel.isVisible {
                 for entry in zoneTiles {
                     entry.view.setHighlighted(entry.zone.id == activeZone.id)
@@ -211,7 +212,8 @@ final class SnapPreviewOverlay {
             rootView.subviews.forEach { $0.removeFromSuperview() }
             rootView.frame = CGRect(origin: .zero, size: panelCocoaFrame.size)
 
-            for zone in layout.zones {
+            for wsZone in workspaceZonesOnDisplay {
+                let zone = wsZone.zone
                 let zoneAX = zone.frame(in: displayVisibleAXFrame).insetBy(dx: 7, dy: 7)
                 let zoneCocoa = CoordinateConverter.axToCocoa(zoneAX, primaryScreenHeight: primaryHeight)
                 let localRect = CGRect(
@@ -221,7 +223,7 @@ final class SnapPreviewOverlay {
                     height: zoneCocoa.size.height
                 )
 
-                let tile = ZonePreviewTileView(badgeText: "\(zone.index + 1)")
+                let tile = ZonePreviewTileView(badgeText: "\(wsZone.globalNumber)")
                 tile.frame = localRect
                 tile.setHighlighted(zone.id == activeZone.id)
                 rootView.addSubview(tile)

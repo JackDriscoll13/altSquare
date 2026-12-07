@@ -355,6 +355,44 @@ run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, an
     expectEqual(cfg.enabledScreenLayouts, [.halves])
 }
 
+run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (e.g. 1=Laptop Full, 2-3=27in Halves)") {
+    var cfg = ShortcutBindings.defaults
+    cfg = cfg.settingScreenLayout(.fullscreen, forDisplayID: laptopDisplay.id)
+    cfg = cfg.settingScreenLayout(.halves, forDisplayID: monitor27.id)
+
+    expectEqual(cfg.screenLayout(forDisplayID: laptopDisplay.id), .fullscreen)
+    expectEqual(cfg.screenLayout(forDisplayID: monitor27.id), .halves)
+    expectEqual(cfg.enabledScreenLayouts, [.fullscreen, .halves])
+
+    // Pass displays out of order to verify deterministic left-to-right numbering
+    let zones = WorkspaceZoneMap.build(displays: [monitor27, laptopDisplay]) { display in
+        cfg.screenLayout(forDisplayID: display.id)
+    }
+
+    expectEqual(zones.count, 3)
+    expectEqual(zones[0].globalNumber, 1)
+    expectEqual(zones[0].display.id, laptopDisplay.id)
+    expectEqual(zones[0].zone.id, "fullscreen")
+
+    expectEqual(zones[1].globalNumber, 2)
+    expectEqual(zones[1].display.id, monitor27.id)
+    expectEqual(zones[1].zone.id, "leftHalf")
+
+    expectEqual(zones[2].globalNumber, 3)
+    expectEqual(zones[2].display.id, monitor27.id)
+    expectEqual(zones[2].zone.id, "rightHalf")
+
+    expectEqual(WorkspaceZoneMap.numberRangeLabel(for: laptopDisplay.id, in: zones), "1")
+    expectEqual(WorkspaceZoneMap.numberRangeLabel(for: monitor27.id, in: zones), "2–3")
+
+    // Unplugging 27" monitor collapses smoothly to just laptop's Zone 1
+    let laptopOnly = WorkspaceZoneMap.build(displays: [laptopDisplay]) { display in
+        cfg.screenLayout(forDisplayID: display.id)
+    }
+    expectEqual(laptopOnly.count, 1)
+    expectEqual(laptopOnly[0].globalNumber, 1)
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

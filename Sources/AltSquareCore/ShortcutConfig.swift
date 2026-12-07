@@ -144,27 +144,34 @@ public struct SwitcherGridMetrics: Equatable, Sendable {
     }
 }
 
-/// Complete persisted shortcut, switcher, and screen layout configuration for altSquare.
+/// Complete persisted shortcut, switcher, and per-display screen layout configuration for altSquare.
 public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var snapShortcuts: [SnapAction: KeyShortcut]
     public var throwModifier: ThrowModifierPreset
     public var switcherLayout: SwitcherLayout
     public var activeScreenLayout: ScreenLayoutPreset
     public var enabledScreenLayouts: [ScreenLayoutPreset]
+    /// Optional per-display overrides keyed by `DisplayInfo.id`. Displays without an entry fall back to `activeScreenLayout`.
+    public var displayScreenLayouts: [String: ScreenLayoutPreset]
 
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
         throwModifier: ThrowModifierPreset,
         switcherLayout: SwitcherLayout = .horizontalThumbnails,
         activeScreenLayout: ScreenLayoutPreset = .halves,
-        enabledScreenLayouts: [ScreenLayoutPreset] = [.halves]
+        enabledScreenLayouts: [ScreenLayoutPreset] = [.halves],
+        displayScreenLayouts: [String: ScreenLayoutPreset] = [:]
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
         self.switcherLayout = switcherLayout
         self.activeScreenLayout = activeScreenLayout
-        let normalized = Self.normalizeEnabledLayouts(enabledScreenLayouts, ensuringActive: activeScreenLayout)
-        self.enabledScreenLayouts = normalized
+        self.displayScreenLayouts = displayScreenLayouts
+        self.enabledScreenLayouts = Self.normalizeEnabledLayouts(
+            enabledScreenLayouts,
+            ensuringActive: activeScreenLayout,
+            displayLayouts: displayScreenLayouts
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -173,6 +180,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         case switcherLayout
         case activeScreenLayout
         case enabledScreenLayouts
+        case displayScreenLayouts
     }
 
     public init(from decoder: Decoder) throws {
@@ -182,8 +190,14 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
         let decodedActive = try container.decodeIfPresent(ScreenLayoutPreset.self, forKey: .activeScreenLayout) ?? .halves
         let decodedEnabled = try container.decodeIfPresent([ScreenLayoutPreset].self, forKey: .enabledScreenLayouts) ?? [.halves]
+        let decodedPerDisplay = try container.decodeIfPresent([String: ScreenLayoutPreset].self, forKey: .displayScreenLayouts) ?? [:]
         activeScreenLayout = decodedActive
-        enabledScreenLayouts = Self.normalizeEnabledLayouts(decodedEnabled, ensuringActive: decodedActive)
+        displayScreenLayouts = decodedPerDisplay
+        enabledScreenLayouts = Self.normalizeEnabledLayouts(
+            decodedEnabled,
+            ensuringActive: decodedActive,
+            displayLayouts: decodedPerDisplay
+        )
     }
 
     public static let defaults = ShortcutBindings(
@@ -195,14 +209,37 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         throwModifier: .commandOption,
         switcherLayout: .horizontalThumbnails,
         activeScreenLayout: .halves,
-        enabledScreenLayouts: [.halves]
+        enabledScreenLayouts: [.halves],
+        displayScreenLayouts: [:]
     )
 
-    /// Returns updated bindings with `preset` set as the active layout (and ensures it is enabled in the menu bar).
+    /// Returns the active layout for `displayID` (falling back to the global default `activeScreenLayout`).
+    public func screenLayout(forDisplayID displayID: String?) -> ScreenLayoutPreset {
+        guard let displayID else { return activeScreenLayout }
+        return displayScreenLayouts[displayID] ?? activeScreenLayout
+    }
+
+    /// Returns updated bindings with `preset` set as the global default (and ensures it is enabled in the menu bar).
     public func settingActiveScreenLayout(_ preset: ScreenLayoutPreset) -> ShortcutBindings {
         var copy = self
         copy.activeScreenLayout = preset
-        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(copy.enabledScreenLayouts, ensuringActive: preset)
+        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(
+            copy.enabledScreenLayouts,
+            ensuringActive: preset,
+            displayLayouts: copy.displayScreenLayouts
+        )
+        return copy
+    }
+
+    /// Assigns `preset` to a specific display (and ensures `preset` appears in `enabledScreenLayouts`).
+    public func settingScreenLayout(_ preset: ScreenLayoutPreset, forDisplayID displayID: String) -> ShortcutBindings {
+        var copy = self
+        copy.displayScreenLayouts[displayID] = preset
+        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(
+            copy.enabledScreenLayouts,
+            ensuringActive: copy.activeScreenLayout,
+            displayLayouts: copy.displayScreenLayouts
+        )
         return copy
     }
 
@@ -214,25 +251,32 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             set.insert(preset)
         } else {
             guard set.count > 1 || !set.contains(preset) else {
-                // Never allow zero enabled layouts.
                 return copy
             }
             set.remove(preset)
         }
         let ordered = ScreenLayoutPreset.allCases.filter { set.contains($0) }
         copy.enabledScreenLayouts = ordered.isEmpty ? [.halves] : ordered
+        let fallback = copy.enabledScreenLayouts[0]
         if !copy.enabledScreenLayouts.contains(copy.activeScreenLayout) {
-            copy.activeScreenLayout = copy.enabledScreenLayouts[0]
+            copy.activeScreenLayout = fallback
+        }
+        for (dispID, assigned) in copy.displayScreenLayouts where !copy.enabledScreenLayouts.contains(assigned) {
+            copy.displayScreenLayouts[dispID] = fallback
         }
         return copy
     }
 
     private static func normalizeEnabledLayouts(
         _ layouts: [ScreenLayoutPreset],
-        ensuringActive active: ScreenLayoutPreset
+        ensuringActive active: ScreenLayoutPreset,
+        displayLayouts: [String: ScreenLayoutPreset]
     ) -> [ScreenLayoutPreset] {
         var set = Set(layouts)
         set.insert(active)
+        for preset in displayLayouts.values {
+            set.insert(preset)
+        }
         return ScreenLayoutPreset.allCases.filter { set.contains($0) }
     }
 

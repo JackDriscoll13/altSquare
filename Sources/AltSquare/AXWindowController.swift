@@ -15,9 +15,9 @@ final class AXWindowController {
     /// Strict timeout (seconds) on every AX IPC call so a hung app can never stall altSquare.
     private static let axTimeoutSeconds: Float = 0.15
 
-    /// Performs a keyboard snap action on the focused window using the active `ScreenLayoutPreset`
-    /// (Left/Right on 2-zone layouts; cycles zones on 3–4 zone layouts).
-    func perform(_ action: SnapAction, layout: ScreenLayoutPreset = .halves) {
+    /// Performs a keyboard snap action strictly on the focused window's current monitor,
+    /// using that monitor's assigned `ScreenLayoutPreset`.
+    func perform(_ action: SnapAction, layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset) {
         guard Permissions.isAccessibilityGranted else {
             print("[altSquare] Ignoring \(action.displayName): Accessibility permission not granted.")
             fflush(stdout)
@@ -45,6 +45,7 @@ final class AXWindowController {
         let displays = DisplayProvider.currentDisplays()
         guard let display = SnapGeometry.display(containing: currentFrame, in: displays) else { return }
 
+        let layout = layoutForDisplay(display)
         let target = LayoutNavigation.resolveTarget(
             for: action,
             currentFrame: currentFrame,

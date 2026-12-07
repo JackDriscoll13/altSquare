@@ -33,8 +33,7 @@ public struct LayoutZone: Equatable, Codable, Sendable, Hashable {
     }
 
     /// Computes a pixel-flush AX frame inside `visibleFrame`.
-    /// Rounding boundary coordinates (rather than widths independently) guarantees adjacent zones
-    /// share exact integer edges with zero 1px gaps or overlaps on any display resolution.
+    /// Rounding boundary coordinates guarantees adjacent zones share exact integer edges with zero gaps.
     public func frame(in visibleFrame: CGRect) -> CGRect {
         let minX = visibleFrame.minX + round(x * visibleFrame.width)
         let maxX = visibleFrame.minX + round((x + width) * visibleFrame.width)
@@ -44,8 +43,9 @@ public struct LayoutZone: Equatable, Codable, Sendable, Hashable {
     }
 }
 
-/// Built-in configurable screen layout presets.
+/// Built-in configurable screen layout presets (assignable independently per connected display).
 public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashable {
+    case fullscreen
     case halves
     case twoThirdsLeft
     case twoThirdsRight
@@ -54,6 +54,7 @@ public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashabl
 
     public var displayName: String {
         switch self {
+        case .fullscreen: "Fullscreen"
         case .halves: "Halves"
         case .twoThirdsLeft: "Two-Thirds Left"
         case .twoThirdsRight: "Two-Thirds Right"
@@ -64,6 +65,7 @@ public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashabl
 
     public var ratioDescription: String {
         switch self {
+        case .fullscreen: "100% · Single Zone"
         case .halves: "50% · 50%"
         case .twoThirdsLeft: "67% · 33%"
         case .twoThirdsRight: "33% · 67%"
@@ -74,6 +76,11 @@ public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashabl
 
     public var zones: [LayoutZone] {
         switch self {
+        case .fullscreen:
+            return [
+                LayoutZone(id: "fullscreen", index: 0, displayName: "Fullscreen", symbolName: "rectangle.inset.filled", x: 0, y: 0, width: 1, height: 1),
+            ]
+
         case .halves:
             return [
                 LayoutZone(id: "leftHalf", index: 0, displayName: "Left Half", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: 0.5, height: 1),
@@ -114,6 +121,69 @@ public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashabl
     }
 }
 
+/// A single globally numbered zone (`1`, `2`, `3`, …) bound to a concrete connected display.
+public struct WorkspaceZone: Equatable, Sendable, Hashable {
+    public let globalNumber: Int
+    public let display: DisplayInfo
+    public let zone: LayoutZone
+
+    public init(globalNumber: Int, display: DisplayInfo, zone: LayoutZone) {
+        self.globalNumber = globalNumber
+        self.display = display
+        self.zone = zone
+    }
+
+    public var frame: CGRect {
+        zone.frame(in: display.visibleFrame)
+    }
+
+    public var tooltip: String {
+        let screenPart = display.name.isEmpty ? "" : " (\(display.name))"
+        return "Zone \(globalNumber): \(zone.displayName)\(screenPart)"
+    }
+}
+
+/// Builds continuous left-to-right zone numbering (`1`, `2`, `3`, …) across all connected displays.
+public enum WorkspaceZoneMap {
+    /// Sorts displays physically left-to-right (then top-to-bottom) and numbers every display's zones sequentially.
+    public static func build(
+        displays: [DisplayInfo],
+        layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset
+    ) -> [WorkspaceZone] {
+        let ordered = displays.sorted { lhs, rhs in
+            if lhs.frame.minX != rhs.frame.minX {
+                return lhs.frame.minX < rhs.frame.minX
+            }
+            return lhs.frame.minY < rhs.frame.minY
+        }
+
+        var result: [WorkspaceZone] = []
+        var number = 1
+        for display in ordered {
+            let preset = layoutForDisplay(display)
+            for zone in preset.zones {
+                result.append(WorkspaceZone(globalNumber: number, display: display, zone: zone))
+                number += 1
+            }
+        }
+        return result
+    }
+
+    /// Returns only the numbered zones belonging to `displayID`.
+    public static func zones(on displayID: String, from allZones: [WorkspaceZone]) -> [WorkspaceZone] {
+        allZones.filter { $0.display.id == displayID }
+    }
+
+    /// Formats a short range label like `"1"` or `"2–3"` for a display in Settings/menus.
+    public static func numberRangeLabel(for displayID: String, in allZones: [WorkspaceZone]) -> String {
+        let matching = zones(on: displayID, from: allZones)
+        guard let first = matching.first?.globalNumber, let last = matching.last?.globalNumber else {
+            return ""
+        }
+        return first == last ? "\(first)" : "\(first)–\(last)"
+    }
+}
+
 /// Concrete placement destination: either a specific zone in a `ScreenLayoutPreset` or Fullscreen.
 public enum SnapTarget: Equatable, Sendable, Hashable {
     case zone(LayoutZone)
@@ -136,7 +206,7 @@ public enum SnapTarget: Equatable, Sendable, Hashable {
 
 /// Pure zone classifier for Option + titlebar drag snapping (AX coordinates: +Y down).
 public enum DragSnapZone {
-    /// Classifies `cursor` using the active `ScreenLayoutPreset`:
+    /// Classifies `cursor` using the display's `ScreenLayoutPreset`:
     /// - Pushing the cursor up into the menu bar (`cursor.y < visibleFrame.minY`) selects `.fullscreen`.
     /// - Anywhere inside the usable screen selects the layout zone containing `cursor` (or nearest zone center).
     public static func target(
@@ -168,11 +238,11 @@ public enum DragSnapZone {
     }
 }
 
-/// Resolves keyboard snap actions (`leftHalf` / `rightHalf` / `fullscreen`) against the active `ScreenLayoutPreset`.
+/// Resolves keyboard snap actions (`leftHalf` / `rightHalf` / `fullscreen`) strictly on the window's current monitor.
 public enum LayoutNavigation {
+    /// - On 1-zone layouts (Fullscreen): always `.fullscreen`.
     /// - On 2-zone layouts (Halves, Two-Thirds Left/Right): `leftHalf` -> Zone 0, `rightHalf` -> Zone 1.
-    /// - On 3+ zone layouts (Thirds, Quadrants): cycles backwards/forwards through zones if the window
-    ///   is already snapped to a zone in `layout`, or jumps to the first/last zone if currently floating/fullscreen.
+    /// - On 3+ zone layouts (Thirds, Quadrants): cycles backwards/forwards through zones on that monitor.
     public static func resolveTarget(
         for action: SnapAction,
         currentFrame: CGRect,
@@ -188,6 +258,10 @@ public enum LayoutNavigation {
         case .leftHalf, .rightHalf:
             let zones = layout.zones
             guard !zones.isEmpty else { return .fullscreen }
+
+            if zones.count == 1 {
+                return .zone(zones[0])
+            }
 
             if zones.count == 2 {
                 return .zone(action == .leftHalf ? zones[0] : zones[1])

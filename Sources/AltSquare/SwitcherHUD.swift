@@ -22,12 +22,12 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
     init(
         entry: LiveWindowEntry,
         isSelected: Bool,
-        zones: [LayoutZone],
+        workspaceZones: [WorkspaceZone],
         onClick: @escaping () -> Void,
         onHover: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onToggleMinimize: @escaping () -> Void,
-        onSnapZone: @escaping (Int) -> Void
+        onSnapGlobalZone: @escaping (Int) -> Void
     ) {
         self.onClick = onClick
         self.onHover = onHover
@@ -90,14 +90,7 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
         actionsStack.orientation = .horizontal
         actionsStack.alignment = .centerY
         actionsStack.spacing = 4
-        for zone in zones {
-            let zoneBtn = HoverZonePillButton(
-                number: zone.index + 1,
-                tooltip: "Snap to \(zone.displayName)",
-                onPress: { onSnapZone(zone.index) }
-            )
-            actionsStack.addArrangedSubview(zoneBtn)
-        }
+        addZonePills(to: actionsStack, workspaceZones: workspaceZones, onSnapGlobalZone: onSnapGlobalZone)
         let minimizeBtn = HoverActionButton(
             symbolName: entry.item.isMinimized ? "plus" : "minus",
             tooltip: entry.item.isMinimized ? "Restore Window" : "Minimize Window",
@@ -206,14 +199,14 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
     init(
         entry: LiveWindowEntry,
         isSelected: Bool,
-        zones: [LayoutZone],
+        workspaceZones: [WorkspaceZone],
         width: CGFloat,
         height: CGFloat,
         onClick: @escaping () -> Void,
         onHover: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onToggleMinimize: @escaping () -> Void,
-        onSnapZone: @escaping (Int) -> Void
+        onSnapGlobalZone: @escaping (Int) -> Void
     ) {
         self.onClick = onClick
         self.onHover = onHover
@@ -311,14 +304,7 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
         zonePillsStack.alignment = .centerY
         zonePillsStack.spacing = 4
         zonePillsStack.translatesAutoresizingMaskIntoConstraints = false
-        for zone in zones {
-            let pill = HoverZonePillButton(
-                number: zone.index + 1,
-                tooltip: "Snap to \(zone.displayName)",
-                onPress: { onSnapZone(zone.index) }
-            )
-            zonePillsStack.addArrangedSubview(pill)
-        }
+        addZonePills(to: zonePillsStack, workspaceZones: workspaceZones, onSnapGlobalZone: onSnapGlobalZone)
         zonePillsBar.addSubview(zonePillsStack)
 
         thumbContainer.addSubview(thumbnailView)
@@ -586,7 +572,7 @@ final class SwitcherHUD {
         entries: [LiveWindowEntry],
         selectedIndex: Int,
         layout: SwitcherLayout,
-        screenLayout: ScreenLayoutPreset = .halves,
+        workspaceZones: [WorkspaceZone],
         headerText: String? = nil,
         resetHoverGate: Bool = true
     ) {
@@ -595,8 +581,9 @@ final class SwitcherHUD {
             hoverGate.reset(anchor: NSEvent.mouseLocation)
         }
 
-        let zoneCount = screenLayout.zones.count
-        footerLabel.stringValue = "1–\(zoneCount) Place in Zone   ·   F Fullscreen   ·   S Slot Stack   ·   ⎋ Cancel"
+        let cappedCount = min(workspaceZones.count, 9)
+        let rangeText = cappedCount <= 1 ? "1" : "1–\(cappedCount)"
+        footerLabel.stringValue = "\(rangeText) Place in Zone   ·   F Fullscreen   ·   S Slot Stack   ·   ⎋ Cancel"
 
         let hasHeader = (headerText != nil && !(headerText?.isEmpty ?? true))
         headerLabel.stringValue = headerText ?? ""
@@ -620,11 +607,10 @@ final class SwitcherHUD {
         }
 
         let hudSize: NSSize
-        let zones = screenLayout.zones
         switch layout {
         case .verticalWithPreview:
             installVerticalWithPreviewHierarchy()
-            rebuildListRows(entries: entries, selectedIndex: selectedIndex, zones: zones, rowWidth: Self.verticalListWidth)
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, workspaceZones: workspaceZones, rowWidth: Self.verticalListWidth)
             let visibleRows = min(entries.count, Self.maxVisibleListRows)
             let listHeight =
                 CGFloat(visibleRows) * Self.rowHeight
@@ -641,7 +627,7 @@ final class SwitcherHUD {
         case .compactList:
             installCompactListHierarchy()
             let listWidth = min(Self.compactListWidth, visibleFrame.width - 48 - Self.outerPadding * 2)
-            rebuildListRows(entries: entries, selectedIndex: selectedIndex, zones: zones, rowWidth: listWidth)
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, workspaceZones: workspaceZones, rowWidth: listWidth)
             let visibleRows = min(entries.count, Self.maxVisibleListRows)
             let listHeight =
                 CGFloat(visibleRows) * Self.rowHeight
@@ -664,7 +650,7 @@ final class SwitcherHUD {
                 spacing: Self.cardSpacing,
                 outerPadding: Self.outerPadding
             )
-            rebuildGridCards(entries: entries, selectedIndex: selectedIndex, zones: zones, columns: metrics.columns)
+            rebuildGridCards(entries: entries, selectedIndex: selectedIndex, workspaceZones: workspaceZones, columns: metrics.columns)
 
             let gridWidth =
                 CGFloat(metrics.columns) * Self.cardWidth
@@ -979,7 +965,7 @@ final class SwitcherHUD {
 
     // MARK: - Populating Items
 
-    private func rebuildListRows(entries: [LiveWindowEntry], selectedIndex: Int, zones: [LayoutZone], rowWidth: CGFloat) {
+    private func rebuildListRows(entries: [LiveWindowEntry], selectedIndex: Int, workspaceZones: [WorkspaceZone], rowWidth: CGFloat) {
         for view in listStackView.arrangedSubviews {
             listStackView.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -991,7 +977,7 @@ final class SwitcherHUD {
             let row = SwitcherRowView(
                 entry: entry,
                 isSelected: index == selectedIndex,
-                zones: zones,
+                workspaceZones: workspaceZones,
                 onClick: { [weak self] in
                     self?.onSelectIndex?(index)
                 },
@@ -1004,8 +990,8 @@ final class SwitcherHUD {
                 onToggleMinimize: { [weak self] in
                     self?.onToggleMinimizeIndex?(index)
                 },
-                onSnapZone: { [weak self] zoneIndex in
-                    self?.onSnapZoneIndex?(index, zoneIndex)
+                onSnapGlobalZone: { [weak self] globalNumber in
+                    self?.onSnapZoneIndex?(index, globalNumber)
                 }
             )
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -1015,7 +1001,7 @@ final class SwitcherHUD {
         }
     }
 
-    private func rebuildGridCards(entries: [LiveWindowEntry], selectedIndex: Int, zones: [LayoutZone], columns: Int) {
+    private func rebuildGridCards(entries: [LiveWindowEntry], selectedIndex: Int, workspaceZones: [WorkspaceZone], columns: Int) {
         for view in gridRowsStack.arrangedSubviews {
             gridRowsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -1037,7 +1023,7 @@ final class SwitcherHUD {
                 let card = SwitcherThumbnailCardView(
                     entry: entry,
                     isSelected: cardIndex == selectedIndex,
-                    zones: zones,
+                    workspaceZones: workspaceZones,
                     width: Self.cardWidth,
                     height: Self.cardHeight,
                     onClick: { [weak self] in
@@ -1052,8 +1038,8 @@ final class SwitcherHUD {
                     onToggleMinimize: { [weak self] in
                         self?.onToggleMinimizeIndex?(cardIndex)
                     },
-                    onSnapZone: { [weak self] zoneIndex in
-                        self?.onSnapZoneIndex?(cardIndex, zoneIndex)
+                    onSnapGlobalZone: { [weak self] globalNumber in
+                        self?.onSnapZoneIndex?(cardIndex, globalNumber)
                     }
                 )
                 card.translatesAutoresizingMaskIntoConstraints = false
@@ -1084,7 +1070,39 @@ final class SwitcherHUD {
     }
 }
 
-/// Tiny clickable numbered pill (`1`, `2`, `3`, `4`) shown on hover to place a window straight into a layout zone.
+/// Populates numbered zone pills (`1`, `2`, `3`, …) with subtle vertical separators between monitors.
+@MainActor
+private func addZonePills(
+    to stack: NSStackView,
+    workspaceZones: [WorkspaceZone],
+    onSnapGlobalZone: @escaping (Int) -> Void
+) {
+    let visibleZones = Array(workspaceZones.prefix(9))
+    var lastDisplayID: String?
+    for wsZone in visibleZones {
+        if let prev = lastDisplayID, prev != wsZone.display.id {
+            let sep = NSView()
+            sep.wantsLayer = true
+            sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.28).cgColor
+            sep.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                sep.widthAnchor.constraint(equalToConstant: 1),
+                sep.heightAnchor.constraint(equalToConstant: 12),
+            ])
+            stack.addArrangedSubview(sep)
+        }
+        lastDisplayID = wsZone.display.id
+        let number = wsZone.globalNumber
+        let pill = HoverZonePillButton(
+            number: number,
+            tooltip: wsZone.tooltip,
+            onPress: { onSnapGlobalZone(number) }
+        )
+        stack.addArrangedSubview(pill)
+    }
+}
+
+/// Tiny clickable numbered pill (`1`, `2`, `3`, …) shown on hover to place a window straight into a layout zone.
 @MainActor
 private final class HoverZonePillButton: NSView {
     private let onPress: () -> Void

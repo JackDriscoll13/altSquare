@@ -58,6 +58,22 @@ public enum WindowSlotClassifier {
         edgeTolerance: CGFloat = 28,
         heightTolerance: CGFloat = 44
     ) -> WindowSlotLocation? {
+        classify(
+            frame: frame,
+            in: displays,
+            layoutForDisplay: { _ in layout },
+            edgeTolerance: edgeTolerance,
+            heightTolerance: heightTolerance
+        )
+    }
+
+    public static func classify(
+        frame: CGRect?,
+        in displays: [DisplayInfo],
+        layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset,
+        edgeTolerance: CGFloat = 28,
+        heightTolerance: CGFloat = 44
+    ) -> WindowSlotLocation? {
         guard let frame,
               let display = SnapGeometry.display(containing: frame, in: displays)
         else {
@@ -65,8 +81,9 @@ public enum WindowSlotClassifier {
         }
 
         let visible = display.visibleFrame
+        let layout = layoutForDisplay(display)
 
-        // Check Fullscreen first.
+        // Check Fullscreen first (also matches single-zone `.fullscreen` preset cleanly).
         let fillsFullscreen =
             abs(frame.minX - visible.minX) <= edgeTolerance
             && abs(frame.maxX - visible.maxX) <= edgeTolerance
@@ -77,7 +94,7 @@ public enum WindowSlotClassifier {
             return WindowSlotLocation(displayID: display.id, slot: .fullscreen)
         }
 
-        // Check each zone in the active screen layout.
+        // Check each zone in this display's active screen layout.
         if let matchIndex = LayoutNavigation.matchingZoneIndex(
             for: frame,
             in: visible,

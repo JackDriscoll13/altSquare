@@ -34,6 +34,7 @@ private struct TapSharedState: Sendable {
     var bindings: ShortcutBindings
     var hudAXFrame: CGRect?
     var displayVisibleFrames: [CGRect]
+    var totalWorkspaceZoneCount: Int
     var recentTimeouts: [CFAbsoluteTime] = []
 }
 
@@ -230,18 +231,13 @@ private final class EventTapWorker: @unchecked Sendable {
                         state.isSwitcherActive = false
                         state.hudAXFrame = nil
                         return (true, .switcherCommit(.fullscreen))
-                    case kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4:
-                        let zoneIndex: Int
-                        switch Int(code) {
-                        case kVK_ANSI_1: zoneIndex = 0
-                        case kVK_ANSI_2: zoneIndex = 1
-                        case kVK_ANSI_3: zoneIndex = 2
-                        default: zoneIndex = 3
-                        }
-                        if state.bindings.activeScreenLayout.zones.indices.contains(zoneIndex) {
+                    case kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+                         kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9:
+                        let globalNumber = Self.digitNumber(for: Int(code))
+                        if globalNumber >= 1 && globalNumber <= state.totalWorkspaceZoneCount {
                             state.isSwitcherActive = false
                             state.hudAXFrame = nil
-                            return (true, .switcherCommitZone(zoneIndex))
+                            return (true, .switcherCommitZone(globalNumber))
                         }
                         return (true, nil)
                     case kVK_Return, kVK_ANSI_KeypadEnter:
@@ -341,6 +337,21 @@ private final class EventTapWorker: @unchecked Sendable {
             onEvent(dispatchEvent)
         }
         return swallow
+    }
+
+    private static func digitNumber(for keyCode: Int) -> Int {
+        switch keyCode {
+        case kVK_ANSI_1: 1
+        case kVK_ANSI_2: 2
+        case kVK_ANSI_3: 3
+        case kVK_ANSI_4: 4
+        case kVK_ANSI_5: 5
+        case kVK_ANSI_6: 6
+        case kVK_ANSI_7: 7
+        case kVK_ANSI_8: 8
+        case kVK_ANSI_9: 9
+        default: 0
+        }
     }
 
     private func handleTapDisabled(type: CGEventType) -> Bool {
@@ -443,7 +454,11 @@ final class GlobalInputMonitor {
         self.shortcutStore.onChange = { [weak self] in
             guard let self else { return }
             let updated = self.shortcutStore.bindings
-            self.worker?.updateState { $0.bindings = updated }
+            let totalZones = DisplayProvider.workspaceZones(for: updated).count
+            self.worker?.updateState { state in
+                state.bindings = updated
+                state.totalWorkspaceZoneCount = totalZones
+            }
         }
 
         self.screenObserver = NotificationCenter.default.addObserver(
@@ -463,13 +478,19 @@ final class GlobalInputMonitor {
         if let worker, worker.isRunning { return true }
         guard Permissions.isAccessibilityGranted else { return false }
 
+        let displays = DisplayProvider.currentDisplays()
+        let totalZones = WorkspaceZoneMap.build(displays: displays) { display in
+            shortcutStore.bindings.screenLayout(forDisplayID: display.id)
+        }.count
+
         let initialState = TapSharedState(
             isRecordingShortcut: isRecordingShortcut,
             isSwitcherActive: switcherController.isVisible,
             isThrowArmed: false,
             bindings: shortcutStore.bindings,
             hudAXFrame: nil,
-            displayVisibleFrames: DisplayProvider.currentDisplays().map(\.visibleFrame)
+            displayVisibleFrames: displays.map(\.visibleFrame),
+            totalWorkspaceZoneCount: totalZones
         )
 
         let newWorker = EventTapWorker(initialState: initialState) { [weak self] event in
@@ -504,8 +525,15 @@ final class GlobalInputMonitor {
     }
 
     private func refreshCachedDisplays() {
-        let frames = DisplayProvider.currentDisplays().map(\.visibleFrame)
-        worker?.updateState { $0.displayVisibleFrames = frames }
+        let displays = DisplayProvider.currentDisplays()
+        let frames = displays.map(\.visibleFrame)
+        let totalZones = WorkspaceZoneMap.build(displays: displays) { display in
+            shortcutStore.bindings.screenLayout(forDisplayID: display.id)
+        }.count
+        worker?.updateState { state in
+            state.displayVisibleFrames = frames
+            state.totalWorkspaceZoneCount = totalZones
+        }
     }
 
     // MARK: - Main-Actor Execution of Dispatched Events
@@ -530,17 +558,19 @@ final class GlobalInputMonitor {
         case let .switcherCommit(snapAction):
             switcherController.commitCurrent(snappingTo: snapAction)
 
-        case let .switcherCommitZone(zoneIndex):
-            switcherController.commitCurrent(zoneIndex: zoneIndex)
+        case let .switcherCommitZone(globalNumber):
+            switcherController.commitCurrent(globalZoneNumber: globalNumber)
 
         case .switcherCancel:
             switcherController.cancel()
 
         case let .snapAction(action):
-            let layout = shortcutStore.bindings.activeScreenLayout
-            print("[altSquare] Hotkey fired: \(action.displayName) [layout: \(layout.displayName)]")
+            let bindings = shortcutStore.bindings
+            print("[altSquare] Hotkey fired: \(action.displayName)")
             fflush(stdout)
-            windowController.perform(action, layout: layout)
+            windowController.perform(action) { display in
+                bindings.screenLayout(forDisplayID: display.id)
+            }
 
         case let .throwBegin(location):
             beginThrow(at: location)
@@ -644,7 +674,7 @@ final class GlobalInputMonitor {
         }
 
         if let action = ThrowGesture.action(from: throwState.cursorOrigin, to: location) {
-            let layout = shortcutStore.bindings.activeScreenLayout
+            let layout = shortcutStore.bindings.screenLayout(forDisplayID: throwState.targetDisplay.id)
             let target: SnapTarget
             switch action {
             case .fullscreen:
@@ -674,12 +704,13 @@ final class GlobalInputMonitor {
         let finalAction = ThrowGesture.action(from: throwState.cursorOrigin, to: location)
 
         if let finalAction {
+            let layout = shortcutStore.bindings.screenLayout(forDisplayID: finalDisplay.id)
             windowController.perform(
                 finalAction,
                 on: throwState.capturedWindow,
                 targetDisplay: finalDisplay,
                 raiseAfterSnap: true,
-                layout: shortcutStore.bindings.activeScreenLayout
+                layout: layout
             )
         }
 
@@ -782,14 +813,17 @@ final class GlobalInputMonitor {
             return
         }
 
-        let layout = shortcutStore.bindings.activeScreenLayout
+        let bindings = shortcutStore.bindings
+        let layout = bindings.screenLayout(forDisplayID: display.id)
         let target = DragSnapZone.target(for: drag.lastCursorLocation, in: display.visibleFrame, layout: layout)
         drag.previewTarget = target
         drag.previewDisplay = display
 
+        let allWorkspaceZones = DisplayProvider.workspaceZones(for: bindings)
+        let zonesOnDisplay = WorkspaceZoneMap.zones(on: display.id, from: allWorkspaceZones)
         previewOverlay.showLayoutZones(
             displayVisibleAXFrame: display.visibleFrame,
-            layout: layout,
+            workspaceZonesOnDisplay: zonesOnDisplay,
             highlightedTarget: target
         )
     }
@@ -805,7 +839,7 @@ final class GlobalInputMonitor {
         guard drag.hasWindowMoved, modifiers == [.option] else { return }
         guard let display = DisplayProvider.display(containing: location) ?? drag.previewDisplay else { return }
 
-        let layout = shortcutStore.bindings.activeScreenLayout
+        let layout = shortcutStore.bindings.screenLayout(forDisplayID: display.id)
         let target = DragSnapZone.target(for: location, in: display.visibleFrame, layout: layout)
         let captured = drag.capturedWindow
 

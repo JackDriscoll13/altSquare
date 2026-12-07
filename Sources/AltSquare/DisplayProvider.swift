@@ -10,7 +10,8 @@ enum DisplayProvider {
         return primary?.frame.height ?? 0
     }
 
-    /// Returns all currently connected displays converted into AX (top-left origin, +Y down) coordinates.
+    /// Returns all currently connected displays converted into AX (top-left origin, +Y down) coordinates,
+    /// sorted deterministically left-to-right (then top-to-bottom).
     static func currentDisplays() -> [DisplayInfo] {
         let screens = NSScreen.screens
         guard let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first else {
@@ -19,7 +20,7 @@ enum DisplayProvider {
 
         let primaryHeight = primary.frame.height
 
-        return screens.enumerated().map { index, screen in
+        let raw: [DisplayInfo] = screens.enumerated().map { index, screen in
             let screenID: String
             if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
                 screenID = number.stringValue
@@ -29,7 +30,26 @@ enum DisplayProvider {
 
             let axFrame = CoordinateConverter.cocoaToAX(screen.frame, primaryScreenHeight: primaryHeight)
             let axVisible = CoordinateConverter.cocoaToAX(screen.visibleFrame, primaryScreenHeight: primaryHeight)
-            return DisplayInfo(id: screenID, frame: axFrame, visibleFrame: axVisible)
+            return DisplayInfo(
+                id: screenID,
+                name: screen.localizedName,
+                frame: axFrame,
+                visibleFrame: axVisible
+            )
+        }
+
+        return raw.sorted { lhs, rhs in
+            if lhs.frame.minX != rhs.frame.minX {
+                return lhs.frame.minX < rhs.frame.minX
+            }
+            return lhs.frame.minY < rhs.frame.minY
+        }
+    }
+
+    /// Builds the continuous global zone list (`1`, `2`, `3`, …) across all connected displays.
+    static func workspaceZones(for bindings: ShortcutBindings) -> [WorkspaceZone] {
+        WorkspaceZoneMap.build(displays: currentDisplays()) { display in
+            bindings.screenLayout(forDisplayID: display.id)
         }
     }
 

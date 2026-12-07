@@ -15,6 +15,7 @@ final class WindowSwitcherController {
     private var state = SwitcherState()
     private var allEntries: [LiveWindowEntry] = []
     private var entries: [LiveWindowEntry] = []
+    private var workspaceZones: [WorkspaceZone] = []
     private var activeSlotFilter: WindowSlotLocation?
     private var activeLayout: SwitcherLayout = .horizontalThumbnails
     private var previewTask: Task<Void, Never>?
@@ -47,8 +48,8 @@ final class WindowSwitcherController {
         self.hud.onToggleMinimizeIndex = { [weak self] index in
             self?.toggleMinimizeWindow(at: index)
         }
-        self.hud.onSnapZoneIndex = { [weak self] rowIndex, zoneIndex in
-            self?.commit(index: rowIndex, zoneIndex: zoneIndex)
+        self.hud.onSnapZoneIndex = { [weak self] rowIndex, globalZoneNumber in
+            self?.commit(index: rowIndex, globalZoneNumber: globalZoneNumber)
         }
     }
 
@@ -86,7 +87,7 @@ final class WindowSwitcherController {
                 entries: entries,
                 selectedIndex: state.selectedIndex,
                 layout: activeLayout,
-                screenLayout: shortcutStore.bindings.activeScreenLayout,
+                workspaceZones: workspaceZones,
                 headerText: nil
             )
             onHUDStateChanged?(true, hud.currentAXFrame)
@@ -115,7 +116,7 @@ final class WindowSwitcherController {
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
-            screenLayout: shortcutStore.bindings.activeScreenLayout,
+            workspaceZones: workspaceZones,
             headerText: header
         )
         onHUDStateChanged?(true, hud.currentAXFrame)
@@ -130,16 +131,17 @@ final class WindowSwitcherController {
         step(backwards: true)
     }
 
-    /// Commits the highlighted window, focusing it and optionally snapping it to a `SnapTarget`.
-    func commitCurrent(target snapTarget: SnapTarget? = nil) {
+    /// Commits the highlighted window, focusing it and optionally snapping it to a `SnapTarget` on `overrideDisplay`.
+    func commitCurrent(target snapTarget: SnapTarget? = nil, onDisplay overrideDisplay: DisplayInfo? = nil) {
         guard state.isVisible else { return }
         stopPreviewTasks()
 
         let chosen = state.commit()
         let snapshot = entries
-        let targetDisplay = hud.targetDisplay
+        let targetDisplay = overrideDisplay ?? hud.targetDisplay
         allEntries = []
         entries = []
+        workspaceZones = []
         activeSlotFilter = nil
         hud.hide()
         onHUDStateChanged?(false, nil)
@@ -185,13 +187,14 @@ final class WindowSwitcherController {
         }
     }
 
-    /// Commits the highlighted window snapped to a `SnapAction` resolved against the active screen layout.
+    /// Commits the highlighted window snapped to a `SnapAction` resolved against the HUD monitor's screen layout.
     func commitCurrent(snappingTo snapAction: SnapAction?) {
         guard let snapAction else {
             commitCurrent(target: nil)
             return
         }
-        let zones = shortcutStore.bindings.activeScreenLayout.zones
+        let layout = shortcutStore.bindings.screenLayout(forDisplayID: hud.targetDisplay?.id)
+        let zones = layout.zones
         let target: SnapTarget
         switch snapAction {
         case .fullscreen:
@@ -204,11 +207,12 @@ final class WindowSwitcherController {
         commitCurrent(target: target)
     }
 
-    /// Commits the highlighted window snapped directly into 0-based `zoneIndex` of the active screen layout.
-    func commitCurrent(zoneIndex: Int) {
-        let zones = shortcutStore.bindings.activeScreenLayout.zones
-        guard zones.indices.contains(zoneIndex) else { return }
-        commitCurrent(target: .zone(zones[zoneIndex]))
+    /// Commits the highlighted window snapped directly into 1-based `globalZoneNumber` (cross-monitor!).
+    func commitCurrent(globalZoneNumber: Int) {
+        guard let match = workspaceZones.first(where: { $0.globalNumber == globalZoneNumber }) else {
+            return
+        }
+        commitCurrent(target: .zone(match.zone), onDisplay: match.display)
     }
 
     func commit(index: Int, snappingTo snapAction: SnapAction? = nil) {
@@ -217,10 +221,10 @@ final class WindowSwitcherController {
         commitCurrent(snappingTo: snapAction)
     }
 
-    func commit(index: Int, zoneIndex: Int) {
+    func commit(index: Int, globalZoneNumber: Int) {
         guard state.isVisible else { return }
         state.select(index: index)
-        commitCurrent(zoneIndex: zoneIndex)
+        commitCurrent(globalZoneNumber: globalZoneNumber)
     }
 
     func hover(index: Int) {
@@ -259,7 +263,7 @@ final class WindowSwitcherController {
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
-            screenLayout: shortcutStore.bindings.activeScreenLayout,
+            workspaceZones: workspaceZones,
             headerText: header,
             resetHoverGate: false
         )
@@ -303,7 +307,7 @@ final class WindowSwitcherController {
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
-            screenLayout: shortcutStore.bindings.activeScreenLayout,
+            workspaceZones: workspaceZones,
             headerText: header,
             resetHoverGate: false
         )
@@ -320,6 +324,7 @@ final class WindowSwitcherController {
         state.cancel()
         allEntries = []
         entries = []
+        workspaceZones = []
         activeSlotFilter = nil
         hud.hide()
         onHUDStateChanged?(false, nil)
@@ -328,14 +333,17 @@ final class WindowSwitcherController {
     // MARK: - Opening & Stepping
 
     private func openHUD(slotOnly: Bool, backwards: Bool) {
-        let screenLayout = shortcutStore.bindings.activeScreenLayout
-        let discovered = registry.listWindows(layout: screenLayout)
+        let bindings = shortcutStore.bindings
+        let discovered = registry.listWindows { display in
+            bindings.screenLayout(forDisplayID: display.id)
+        }
         guard !discovered.isEmpty else {
             onHUDStateChanged?(false, nil)
             return
         }
 
         allEntries = discovered
+        workspaceZones = DisplayProvider.workspaceZones(for: bindings)
         activeSlotFilter = nil
         var headerText: String?
 
@@ -363,12 +371,12 @@ final class WindowSwitcherController {
             return
         }
 
-        activeLayout = shortcutStore.bindings.switcherLayout
+        activeLayout = bindings.switcherLayout
         hud.show(
             entries: entries,
             selectedIndex: state.selectedIndex,
             layout: activeLayout,
-            screenLayout: screenLayout,
+            workspaceZones: workspaceZones,
             headerText: headerText
         )
         onHUDStateChanged?(true, hud.currentAXFrame)

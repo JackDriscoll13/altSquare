@@ -2,15 +2,17 @@ import CoreGraphics
 import Foundation
 
 /// A display's geometry represented entirely in Accessibility (top-left origin, +Y down) coordinates.
-public struct DisplayInfo: Equatable, Sendable {
+public struct DisplayInfo: Equatable, Sendable, Hashable {
     public let id: String
+    public let name: String
     /// Full display bounds in AX coordinates (used to determine which display owns a window).
     public let frame: CGRect
     /// Usable display bounds excluding menu bar & Dock, in AX coordinates.
     public let visibleFrame: CGRect
 
-    public init(id: String, frame: CGRect, visibleFrame: CGRect) {
+    public init(id: String, name: String = "", frame: CGRect, visibleFrame: CGRect) {
         self.id = id
+        self.name = name
         self.frame = frame
         self.visibleFrame = visibleFrame
     }

@@ -114,34 +114,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // Quick-switch submenu for enabled Screen Layouts only (uncluttered by default: Halves only)
-        let screenLayoutParent = NSMenuItem(
-            title: "Screen Layout: \(bindings.activeScreenLayout.displayName)",
-            action: nil,
-            keyEquivalent: ""
-        )
-        let screenLayoutMenu = NSMenu()
-        for preset in bindings.enabledScreenLayouts {
-            let item = NSMenuItem(
-                title: "\(preset.displayName)  (\(preset.ratioDescription))",
-                action: #selector(selectScreenLayout(_:)),
+        // Quick-switch submenu for enabled Screen Layouts (per-display when 2+ monitors are connected)
+        let connectedDisplays = DisplayProvider.currentDisplays()
+        let workspaceZones = WorkspaceZoneMap.build(displays: connectedDisplays) { display in
+            bindings.screenLayout(forDisplayID: display.id)
+        }
+
+        if connectedDisplays.count > 1 {
+            let screenLayoutParent = NSMenuItem(
+                title: "Screen Layouts (\(workspaceZones.count) Zones)",
+                action: nil,
                 keyEquivalent: ""
             )
-            item.representedObject = preset.rawValue
-            item.target = self
-            item.state = (preset == bindings.activeScreenLayout) ? .on : .off
-            screenLayoutMenu.addItem(item)
+            let parentMenu = NSMenu()
+
+            for (idx, display) in connectedDisplays.enumerated() {
+                let assigned = bindings.screenLayout(forDisplayID: display.id)
+                let range = WorkspaceZoneMap.numberRangeLabel(for: display.id, in: workspaceZones)
+                let dispName = display.name.isEmpty ? "Display \(idx + 1)" : display.name
+                let dispItem = NSMenuItem(
+                    title: "\(dispName): \(assigned.displayName) (\(range))",
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                let dispMenu = NSMenu()
+                for preset in bindings.enabledScreenLayouts {
+                    let option = NSMenuItem(
+                        title: "\(preset.displayName)  (\(preset.ratioDescription))",
+                        action: #selector(selectDisplayScreenLayout(_:)),
+                        keyEquivalent: ""
+                    )
+                    option.representedObject = "\(display.id)|\(preset.rawValue)"
+                    option.target = self
+                    option.state = (preset == assigned) ? .on : .off
+                    dispMenu.addItem(option)
+                }
+                dispItem.submenu = dispMenu
+                parentMenu.addItem(dispItem)
+            }
+
+            parentMenu.addItem(.separator())
+            let configureLayoutsItem = NSMenuItem(
+                title: "Configure Layouts…",
+                action: #selector(openLayoutSettings),
+                keyEquivalent: ""
+            )
+            configureLayoutsItem.target = self
+            parentMenu.addItem(configureLayoutsItem)
+
+            screenLayoutParent.submenu = parentMenu
+            menu.addItem(screenLayoutParent)
+        } else {
+            let singleDisplayID = connectedDisplays.first?.id
+            let assigned = bindings.screenLayout(forDisplayID: singleDisplayID)
+            let screenLayoutParent = NSMenuItem(
+                title: "Screen Layout: \(assigned.displayName)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            let screenLayoutMenu = NSMenu()
+            for preset in bindings.enabledScreenLayouts {
+                let item = NSMenuItem(
+                    title: "\(preset.displayName)  (\(preset.ratioDescription))",
+                    action: #selector(selectDisplayScreenLayout(_:)),
+                    keyEquivalent: ""
+                )
+                item.representedObject = "\(singleDisplayID ?? "")|\(preset.rawValue)"
+                item.target = self
+                item.state = (preset == assigned) ? .on : .off
+                screenLayoutMenu.addItem(item)
+            }
+            screenLayoutMenu.addItem(.separator())
+            let configureLayoutsItem = NSMenuItem(
+                title: "Configure Layouts…",
+                action: #selector(openLayoutSettings),
+                keyEquivalent: ""
+            )
+            configureLayoutsItem.target = self
+            screenLayoutMenu.addItem(configureLayoutsItem)
+            screenLayoutParent.submenu = screenLayoutMenu
+            menu.addItem(screenLayoutParent)
         }
-        screenLayoutMenu.addItem(.separator())
-        let configureLayoutsItem = NSMenuItem(
-            title: "Configure Layouts…",
-            action: #selector(openLayoutSettings),
-            keyEquivalent: ""
-        )
-        configureLayoutsItem.target = self
-        screenLayoutMenu.addItem(configureLayoutsItem)
-        screenLayoutParent.submenu = screenLayoutMenu
-        menu.addItem(screenLayoutParent)
 
         // Quick-switch submenu for Switcher HUD Layout
         let layoutParent = NSMenuItem(title: "Switcher Layout", action: nil, keyEquivalent: "")
@@ -162,15 +215,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let activeLayout = bindings.activeScreenLayout
+        let uniqueDisplayLayouts = Set(connectedDisplays.map { bindings.screenLayout(forDisplayID: $0.id) })
+        let sharedTwoZoneLayout: ScreenLayoutPreset? =
+            uniqueDisplayLayouts.count == 1 && uniqueDisplayLayouts.first?.zones.count == 2
+            ? uniqueDisplayLayouts.first
+            : nil
         for snap in SnapAction.allCases {
             let hint = bindings.shortcut(for: snap)?.displayString ?? "Unassigned"
             let label: String
             switch snap {
             case .leftHalf:
-                label = activeLayout.zones.count == 2 ? activeLayout.zones[0].displayName : "Previous Zone"
+                label = sharedTwoZoneLayout?.zones[0].displayName ?? "Previous Zone"
             case .rightHalf:
-                label = activeLayout.zones.count == 2 ? activeLayout.zones[1].displayName : "Next Zone"
+                label = sharedTwoZoneLayout?.zones[1].displayName ?? "Next Zone"
             case .fullscreen:
                 label = "Fullscreen"
             }
@@ -249,16 +306,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else {
             return
         }
-        windowController.perform(action, layout: shortcutStore.bindings.activeScreenLayout)
+        let bindings = shortcutStore.bindings
+        windowController.perform(action) { display in
+            bindings.screenLayout(forDisplayID: display.id)
+        }
     }
 
-    @objc private func selectScreenLayout(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let preset = ScreenLayoutPreset(rawValue: raw)
-        else {
+    @objc private func selectDisplayScreenLayout(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? String else { return }
+        let parts = payload.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let preset = ScreenLayoutPreset(rawValue: String(parts[1])) else {
             return
         }
-        shortcutStore.setActiveScreenLayout(preset)
+        let displayID = String(parts[0])
+        if displayID.isEmpty {
+            shortcutStore.setActiveScreenLayout(preset)
+        } else {
+            shortcutStore.setScreenLayout(preset, forDisplayID: displayID)
+        }
     }
 
     @objc private func selectSwitcherLayout(_ sender: NSMenuItem) {

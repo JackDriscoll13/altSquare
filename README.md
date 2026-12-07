@@ -25,14 +25,16 @@ To see console logs directly in your terminal while testing:
 
 ## Default Shortcuts, Screen Layouts, Window Throw & Switcher
 
-All snap shortcuts, enabled **Screen Layouts** (**Halves** by default; enable **Two-Thirds Left/Right**, **Thirds**, or **Quadrants** in **Settings… → Screen Layouts**), the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be customized via the menu bar or **Settings…**.
+All snap shortcuts, per-display **Screen Layouts** (**Halves** by default; enable **Fullscreen**, **Two-Thirds Left/Right**, **Thirds**, or **Quadrants** in **Settings… → Screen Layouts**), the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be customized via the menu bar or **Settings…**.
+
+With multiple monitors connected, zones are numbered continuously left-to-right across all displays (for example, `1` = Fullscreen on your laptop, `2` & `3` = Left/Right Halves on your external monitor).
 
 | Action | Default Shortcut | Mouse / Drag |
 | --- | --- | --- |
-| Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`1–4` Zones, `←`/`→`, `F` Full, `S` Slot Stack, `Esc` cancel) | Hover to select, `×`/`−` to close/minimize |
+| Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`1–9` Zones across displays, `←`/`→`, `F` Full, `S` Slot Stack, `Esc` cancel) | Hover to select, click `1–9` zone pills, `×`/`−` to close/minimize |
 | Slot Stack Switcher (Same Slot Only) | `Opt + \`` (`Opt + Shift + \`` backwards) | — |
-| Left / Previous Zone | `Cmd + Opt + ←` | `Cmd + Opt` + drag **left**, or titlebar drag + hold `Opt` |
-| Right / Next Zone | `Cmd + Opt + →` | `Cmd + Opt` + drag **right**, or titlebar drag + hold `Opt` |
+| Left / Previous Zone (current display) | `Cmd + Opt + ←` | `Cmd + Opt` + drag **left**, or titlebar drag + hold `Opt` |
+| Right / Next Zone (current display) | `Cmd + Opt + →` | `Cmd + Opt` + drag **right**, or titlebar drag + hold `Opt` |
 | Fullscreen | `Cmd + Opt + Return` | `Cmd + Opt` + drag **up**, or titlebar drag + hold `Opt` into menu bar |
 
 *(Drag downward or stay near the click point to freely move the window without snapping. Quit AltTab while testing `Opt + Tab` so both apps don't intercept the same shortcut.)*
