@@ -2,8 +2,8 @@ import AltSquareCore
 import AppKit
 
 /// Clean, native tabbed Settings window with:
-/// - `Layouts` tab: visual wireframes, Active/Default selection, and Menu Bar visibility toggles
-/// - `Shortcuts & Switcher` tab: keybind recorders, Window Throw modifier, and Switcher HUD layout
+/// - `Screen Layouts` tab: numbered visual wireframes (`1`, `2`, `3`, `4`), click-to-set-active, and Menu Bar toggles
+/// - `Shortcuts & Switcher` tab: keybind recorders, Window Throw modifier, and Switcher HUD style
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     enum Tab: Int {
@@ -20,10 +20,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var layoutsView: NSView?
     private var shortcutsView: NSView?
 
-    // Layouts tab controls
     private var layoutRows: [ScreenLayoutPreset: LayoutPresetRowView] = [:]
 
-    // Shortcuts tab controls
     private var recorderButtons: [SnapAction: NSButton] = [:]
     private var throwModifierPopup: NSPopUpButton?
     private var switcherLayoutPopup: NSPopUpButton?
@@ -32,6 +30,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var activeTab: Tab = .layouts
     private var recordingAction: SnapAction?
     private var keyMonitor: Any?
+
+    private static let windowWidth: CGFloat = 460
+    private static let layoutsHeight: CGFloat = 466
+    private static let shortcutsHeight: CGFloat = 356
 
     init(
         shortcutStore: ShortcutStore,
@@ -46,7 +48,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             buildWindow()
         }
-        selectTab(tab)
+        selectTab(tab, animated: false)
         refreshUI()
         NSApplication.shared.activate()
         window?.center()
@@ -65,7 +67,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeight),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -117,7 +119,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
             host.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
             host.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
-            host.topAnchor.constraint(equalTo: seg.bottomAnchor, constant: 16),
+            host.topAnchor.constraint(equalTo: seg.bottomAnchor, constant: 14),
             host.bottomAnchor.constraint(equalTo: footerDivider.topAnchor, constant: -14),
 
             footerDivider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -142,25 +144,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Toggle which presets appear in the menu bar dropdown and choose your active default layout.")
+        let subtitle = NSTextField(wrappingLabelWithString: "Click a layout to make it active. Use the switches to choose which presets appear in the menu bar.")
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
+        subtitle.preferredMaxLayoutWidth = Self.windowWidth - 40
         stack.addArrangedSubview(subtitle)
+        subtitle.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let columnHeaders = NSStackView()
         columnHeaders.orientation = .horizontal
         columnHeaders.alignment = .centerY
+        columnHeaders.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
         columnHeaders.translatesAutoresizingMaskIntoConstraints = false
 
-        let presetHeader = NSTextField(labelWithString: "PRESET")
+        let presetHeader = NSTextField(labelWithString: "LAYOUT")
         presetHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         presetHeader.textColor = .tertiaryLabelColor
         presetHeader.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let menuBarHeader = NSTextField(labelWithString: "MENU BAR")
+        let menuBarHeader = NSTextField(labelWithString: "IN MENU BAR")
         menuBarHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         menuBarHeader.textColor = .tertiaryLabelColor
 
@@ -205,7 +210,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        // Section 1: Snap Keyboard Shortcuts
         let snapCard = makeGroupedCard(title: "Keyboard Shortcuts") { cardStack in
             for action in SnapAction.allCases {
                 let row = makeShortcutRow(for: action)
@@ -216,7 +220,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(snapCard)
         snapCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        // Section 2: Mouse & Switcher Preferences
         let prefsCard = makeGroupedCard(title: "Mouse & Switcher") { cardStack in
             let throwRow = makeThrowModifierRow()
             cardStack.addArrangedSubview(throwRow)
@@ -229,11 +232,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(prefsCard)
         prefsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        let hint = NSTextField(wrappingLabelWithString: "Click any shortcut and press a new modifier + key combo. Press Delete to clear or Esc to cancel.")
+        let hint = NSTextField(wrappingLabelWithString: "Click any shortcut, then press a new modifier + key combo (Delete to clear, Esc to cancel).")
         hint.font = NSFont.systemFont(ofSize: 11.5)
         hint.textColor = .secondaryLabelColor
+        hint.preferredMaxLayoutWidth = Self.windowWidth - 40
         hintLabel = hint
         stack.addArrangedSubview(hint)
+        hint.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let wrapper = NSView()
         wrapper.translatesAutoresizingMaskIntoConstraints = false
@@ -261,9 +266,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let card = NSView()
         card.wantsLayer = true
         card.layer?.cornerRadius = 10
-        card.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
+        card.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
         card.layer?.borderWidth = 1
-        card.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        card.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.3).cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
 
         let inner = NSStackView()
@@ -365,7 +370,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return row
     }
 
-    private func selectTab(_ tab: Tab) {
+    private func selectTab(_ tab: Tab, animated: Bool) {
         stopRecording()
         activeTab = tab
         segmentedControl?.selectedSegment = tab.rawValue
@@ -382,6 +387,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             view.topAnchor.constraint(equalTo: host.topAnchor),
             view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
         ])
+
+        if let win = window {
+            let targetHeight = (tab == .layouts) ? Self.layoutsHeight : Self.shortcutsHeight
+            var frame = win.frame
+            let delta = targetHeight - frame.size.height
+            frame.origin.y -= delta
+            frame.size.height = targetHeight
+            win.setFrame(frame, display: true, animate: animated)
+        }
     }
 
     // MARK: - Refresh & Shortcut Recording
@@ -443,7 +457,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if wasRecording {
             onRecordingStateChanged(false)
         }
-        hintLabel?.stringValue = "Click any shortcut and press a new modifier + key combo. Press Delete to clear or Esc to cancel."
+        hintLabel?.stringValue = "Click any shortcut, then press a new modifier + key combo (Delete to clear, Esc to cancel)."
         refreshUI()
     }
 
@@ -480,7 +494,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     @objc private func tabChanged(_ sender: NSSegmentedControl) {
         let tab = Tab(rawValue: sender.selectedSegment) ?? .layouts
-        selectTab(tab)
+        selectTab(tab, animated: true)
     }
 
     @objc private func recorderButtonClicked(_ sender: NSButton) {
@@ -528,7 +542,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-// MARK: - Visual Layout Preset Row & Wireframe Thumbnail
+// MARK: - Clickable Layout Preset Card Row & Numbered Wireframe Thumbnail
 
 @MainActor
 private final class LayoutPresetRowView: NSView {
@@ -536,8 +550,9 @@ private final class LayoutPresetRowView: NSView {
     private let onToggleEnabled: (Bool) -> Void
 
     private let wireframeView: LayoutWireframeView
-    private let activeButton: NSButton
-    private let toggleSwitch: NSSwitch
+    private let activeBadge = NSView()
+    private let activeBadgeLabel = NSTextField(labelWithString: "Default")
+    private let toggleSwitch = NSSwitch()
 
     init(
         preset: ScreenLayoutPreset,
@@ -547,8 +562,6 @@ private final class LayoutPresetRowView: NSView {
         self.onActivate = onActivate
         self.onToggleEnabled = onToggleEnabled
         self.wireframeView = LayoutWireframeView(preset: preset)
-        self.activeButton = NSButton(title: "Set Default", target: nil, action: nil)
-        self.toggleSwitch = NSSwitch()
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -557,8 +570,8 @@ private final class LayoutPresetRowView: NSView {
 
         wireframeView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            wireframeView.widthAnchor.constraint(equalToConstant: 54),
-            wireframeView.heightAnchor.constraint(equalToConstant: 34),
+            wireframeView.widthAnchor.constraint(equalToConstant: 60),
+            wireframeView.heightAnchor.constraint(equalToConstant: 36),
         ])
 
         let nameLabel = NSTextField(labelWithString: preset.displayName)
@@ -574,17 +587,27 @@ private final class LayoutPresetRowView: NSView {
         textStack.spacing = 2
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        activeButton.bezelStyle = .rounded
-        activeButton.controlSize = .small
-        activeButton.target = self
-        activeButton.action = #selector(activateClicked)
-        activeButton.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        activeBadge.wantsLayer = true
+        activeBadge.layer?.cornerRadius = 9
+        activeBadge.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
+        activeBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        activeBadgeLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        activeBadgeLabel.textColor = .controlAccentColor
+        activeBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        activeBadge.addSubview(activeBadgeLabel)
+        NSLayoutConstraint.activate([
+            activeBadgeLabel.leadingAnchor.constraint(equalTo: activeBadge.leadingAnchor, constant: 8),
+            activeBadgeLabel.trailingAnchor.constraint(equalTo: activeBadge.trailingAnchor, constant: -8),
+            activeBadgeLabel.topAnchor.constraint(equalTo: activeBadge.topAnchor, constant: 3),
+            activeBadgeLabel.bottomAnchor.constraint(equalTo: activeBadge.bottomAnchor, constant: -3),
+        ])
 
         toggleSwitch.controlSize = .small
         toggleSwitch.target = self
         toggleSwitch.action = #selector(switchToggled)
 
-        let row = NSStackView(views: [wireframeView, textStack, activeButton, toggleSwitch])
+        let row = NSStackView(views: [wireframeView, textStack, activeBadge, toggleSwitch])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 12
@@ -596,7 +619,7 @@ private final class LayoutPresetRowView: NSView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             row.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            heightAnchor.constraint(equalToConstant: 54),
+            heightAnchor.constraint(equalToConstant: 56),
         ])
     }
 
@@ -605,25 +628,26 @@ private final class LayoutPresetRowView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    override func mouseDown(with event: NSEvent) {
+        let localPoint = convert(event.locationInWindow, from: nil)
+        if !toggleSwitch.frame.contains(localPoint) {
+            onActivate()
+        }
+    }
+
     func configure(isActive: Bool, isEnabled: Bool, canDisable: Bool) {
         if isActive {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor
-            activeButton.title = "Active ✓"
-            activeButton.isEnabled = false
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.11).cgColor
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6).cgColor
+            activeBadge.isHidden = false
         } else {
-            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.55).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
-            activeButton.title = "Set Default"
-            activeButton.isEnabled = true
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
+            activeBadge.isHidden = true
         }
         wireframeView.setActive(isActive)
         toggleSwitch.state = isEnabled ? .on : .off
         toggleSwitch.isEnabled = canDisable
-    }
-
-    @objc private func activateClicked() {
-        onActivate()
     }
 
     @objc private func switchToggled() {
@@ -631,7 +655,7 @@ private final class LayoutPresetRowView: NSView {
     }
 }
 
-/// Draws a miniature wireframe representation of a `ScreenLayoutPreset`'s zones.
+/// Draws a crisp miniature wireframe with numbered zones (`1`, `2`, `3`, `4`).
 @MainActor
 private final class LayoutWireframeView: NSView {
     private let preset: ScreenLayoutPreset
@@ -657,21 +681,29 @@ private final class LayoutWireframeView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let outerRect = bounds.insetBy(dx: 1, dy: 1)
+        let outerRect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let outerPath = NSBezierPath(roundedRect: outerRect, xRadius: 5, yRadius: 5)
-        NSColor.black.withAlphaComponent(0.14).setFill()
+        NSColor.labelColor.withAlphaComponent(0.06).setFill()
         outerPath.fill()
 
         let inner = outerRect.insetBy(dx: 2.5, dy: 2.5)
         let fillColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.35)
-            : NSColor.labelColor.withAlphaComponent(0.14)
+            ? NSColor.controlAccentColor.withAlphaComponent(0.28)
+            : NSColor.labelColor.withAlphaComponent(0.10)
         let strokeColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.9)
-            : NSColor.secondaryLabelColor.withAlphaComponent(0.55)
+            ? NSColor.controlAccentColor.withAlphaComponent(0.85)
+            : NSColor.secondaryLabelColor.withAlphaComponent(0.45)
+        let numColor = isActive
+            ? NSColor.controlAccentColor
+            : NSColor.secondaryLabelColor
+
+        let font = NSFont.systemFont(ofSize: preset.zones.count >= 4 ? 8.5 : 9.5, weight: .semibold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: numColor,
+        ]
 
         for zone in preset.zones {
-            // Flip top-down normalized Y into Cocoa's bottom-up drawing coordinates.
             let x = inner.minX + zone.x * inner.width
             let y = inner.minY + (1.0 - zone.y - zone.height) * inner.height
             let w = zone.width * inner.width
@@ -684,6 +716,14 @@ private final class LayoutWireframeView: NSView {
             strokeColor.setStroke()
             path.lineWidth = 1
             path.stroke()
+
+            let text = NSString(string: "\(zone.index + 1)")
+            let size = text.size(withAttributes: attrs)
+            let drawPoint = NSPoint(
+                x: rect.midX - size.width / 2,
+                y: rect.midY - size.height / 2
+            )
+            text.draw(at: drawPoint, withAttributes: attrs)
         }
     }
 }

@@ -22,10 +22,12 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
     init(
         entry: LiveWindowEntry,
         isSelected: Bool,
+        zones: [LayoutZone],
         onClick: @escaping () -> Void,
         onHover: @escaping () -> Void,
         onClose: @escaping () -> Void,
-        onToggleMinimize: @escaping () -> Void
+        onToggleMinimize: @escaping () -> Void,
+        onSnapZone: @escaping (Int) -> Void
     ) {
         self.onClick = onClick
         self.onHover = onHover
@@ -85,6 +87,17 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
             rowStack.addArrangedSubview(badge)
         }
 
+        actionsStack.orientation = .horizontal
+        actionsStack.alignment = .centerY
+        actionsStack.spacing = 4
+        for zone in zones {
+            let zoneBtn = HoverZonePillButton(
+                number: zone.index + 1,
+                tooltip: "Snap to \(zone.displayName)",
+                onPress: { onSnapZone(zone.index) }
+            )
+            actionsStack.addArrangedSubview(zoneBtn)
+        }
         let minimizeBtn = HoverActionButton(
             symbolName: entry.item.isMinimized ? "plus" : "minus",
             tooltip: entry.item.isMinimized ? "Restore Window" : "Minimize Window",
@@ -97,9 +110,6 @@ private final class SwitcherRowView: NSView, SwitcherItemView {
             hoverTint: NSColor.systemRed.withAlphaComponent(0.9),
             onPress: onClose
         )
-        actionsStack.orientation = .horizontal
-        actionsStack.alignment = .centerY
-        actionsStack.spacing = 4
         actionsStack.addArrangedSubview(minimizeBtn)
         actionsStack.addArrangedSubview(closeBtn)
         actionsStack.isHidden = true
@@ -191,16 +201,19 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
     private let thumbnailView = AspectFitImageView()
     private let fallbackIconView = NSImageView()
     private let actionsOverlay = NSStackView()
+    private let zonePillsBar = NSView()
 
     init(
         entry: LiveWindowEntry,
         isSelected: Bool,
+        zones: [LayoutZone],
         width: CGFloat,
         height: CGFloat,
         onClick: @escaping () -> Void,
         onHover: @escaping () -> Void,
         onClose: @escaping () -> Void,
-        onToggleMinimize: @escaping () -> Void
+        onToggleMinimize: @escaping () -> Void,
+        onSnapZone: @escaping (Int) -> Void
     ) {
         self.onClick = onClick
         self.onHover = onHover
@@ -284,9 +297,34 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
         actionsOverlay.isHidden = true
         actionsOverlay.translatesAutoresizingMaskIntoConstraints = false
 
+        // Bottom-center hover bar with tiny clickable numbered zone pills (1, 2, 3, 4)
+        zonePillsBar.wantsLayer = true
+        zonePillsBar.layer?.cornerRadius = 11
+        zonePillsBar.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        zonePillsBar.layer?.borderWidth = 0.75
+        zonePillsBar.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        zonePillsBar.isHidden = true
+        zonePillsBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let zonePillsStack = NSStackView()
+        zonePillsStack.orientation = .horizontal
+        zonePillsStack.alignment = .centerY
+        zonePillsStack.spacing = 4
+        zonePillsStack.translatesAutoresizingMaskIntoConstraints = false
+        for zone in zones {
+            let pill = HoverZonePillButton(
+                number: zone.index + 1,
+                tooltip: "Snap to \(zone.displayName)",
+                onPress: { onSnapZone(zone.index) }
+            )
+            zonePillsStack.addArrangedSubview(pill)
+        }
+        zonePillsBar.addSubview(zonePillsStack)
+
         thumbContainer.addSubview(thumbnailView)
         thumbContainer.addSubview(fallbackIconView)
         thumbContainer.addSubview(actionsOverlay)
+        thumbContainer.addSubview(zonePillsBar)
 
         addSubview(headerStack)
         addSubview(thumbContainer)
@@ -317,6 +355,14 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
 
             actionsOverlay.topAnchor.constraint(equalTo: thumbContainer.topAnchor, constant: 6),
             actionsOverlay.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor, constant: -6),
+
+            zonePillsBar.centerXAnchor.constraint(equalTo: thumbContainer.centerXAnchor),
+            zonePillsBar.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor, constant: -7),
+
+            zonePillsStack.leadingAnchor.constraint(equalTo: zonePillsBar.leadingAnchor, constant: 5),
+            zonePillsStack.trailingAnchor.constraint(equalTo: zonePillsBar.trailingAnchor, constant: -5),
+            zonePillsStack.topAnchor.constraint(equalTo: zonePillsBar.topAnchor, constant: 3),
+            zonePillsStack.bottomAnchor.constraint(equalTo: zonePillsBar.bottomAnchor, constant: -3),
         ])
     }
 
@@ -346,18 +392,21 @@ private final class SwitcherThumbnailCardView: NSView, SwitcherItemView {
 
     override func mouseEntered(with event: NSEvent) {
         actionsOverlay.isHidden = false
+        zonePillsBar.isHidden = false
         onHover()
     }
 
     override func mouseMoved(with event: NSEvent) {
         if actionsOverlay.isHidden {
             actionsOverlay.isHidden = false
+            zonePillsBar.isHidden = false
         }
         onHover()
     }
 
     override func mouseExited(with event: NSEvent) {
         actionsOverlay.isHidden = true
+        zonePillsBar.isHidden = true
     }
 
     func setThumbnail(_ cgImage: CGImage?) {
@@ -436,6 +485,7 @@ final class SwitcherHUD {
     var onHoverIndex: ((Int) -> Void)?
     var onCloseIndex: ((Int) -> Void)?
     var onToggleMinimizeIndex: ((Int) -> Void)?
+    var onSnapZoneIndex: ((Int, Int) -> Void)?
 
     // Layout constants
     private static let verticalListWidth: CGFloat = 310
@@ -546,11 +596,7 @@ final class SwitcherHUD {
         }
 
         let zoneCount = screenLayout.zones.count
-        if zoneCount > 2 {
-            footerLabel.stringValue = "1–\(zoneCount) Zones   ·   ← First   ·   → Last   ·   F Full   ·   S Slot   ·   ⎋ Cancel"
-        } else {
-            footerLabel.stringValue = "← \(screenLayout.zones.first?.displayName ?? "Left")   ·   → \(screenLayout.zones.last?.displayName ?? "Right")   ·   F Full   ·   S Slot   ·   ⎋ Cancel"
-        }
+        footerLabel.stringValue = "1–\(zoneCount) Place in Zone   ·   F Fullscreen   ·   S Slot Stack   ·   ⎋ Cancel"
 
         let hasHeader = (headerText != nil && !(headerText?.isEmpty ?? true))
         headerLabel.stringValue = headerText ?? ""
@@ -574,10 +620,11 @@ final class SwitcherHUD {
         }
 
         let hudSize: NSSize
+        let zones = screenLayout.zones
         switch layout {
         case .verticalWithPreview:
             installVerticalWithPreviewHierarchy()
-            rebuildListRows(entries: entries, selectedIndex: selectedIndex, rowWidth: Self.verticalListWidth)
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, zones: zones, rowWidth: Self.verticalListWidth)
             let visibleRows = min(entries.count, Self.maxVisibleListRows)
             let listHeight =
                 CGFloat(visibleRows) * Self.rowHeight
@@ -594,7 +641,7 @@ final class SwitcherHUD {
         case .compactList:
             installCompactListHierarchy()
             let listWidth = min(Self.compactListWidth, visibleFrame.width - 48 - Self.outerPadding * 2)
-            rebuildListRows(entries: entries, selectedIndex: selectedIndex, rowWidth: listWidth)
+            rebuildListRows(entries: entries, selectedIndex: selectedIndex, zones: zones, rowWidth: listWidth)
             let visibleRows = min(entries.count, Self.maxVisibleListRows)
             let listHeight =
                 CGFloat(visibleRows) * Self.rowHeight
@@ -617,7 +664,7 @@ final class SwitcherHUD {
                 spacing: Self.cardSpacing,
                 outerPadding: Self.outerPadding
             )
-            rebuildGridCards(entries: entries, selectedIndex: selectedIndex, columns: metrics.columns)
+            rebuildGridCards(entries: entries, selectedIndex: selectedIndex, zones: zones, columns: metrics.columns)
 
             let gridWidth =
                 CGFloat(metrics.columns) * Self.cardWidth
@@ -932,7 +979,7 @@ final class SwitcherHUD {
 
     // MARK: - Populating Items
 
-    private func rebuildListRows(entries: [LiveWindowEntry], selectedIndex: Int, rowWidth: CGFloat) {
+    private func rebuildListRows(entries: [LiveWindowEntry], selectedIndex: Int, zones: [LayoutZone], rowWidth: CGFloat) {
         for view in listStackView.arrangedSubviews {
             listStackView.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -944,6 +991,7 @@ final class SwitcherHUD {
             let row = SwitcherRowView(
                 entry: entry,
                 isSelected: index == selectedIndex,
+                zones: zones,
                 onClick: { [weak self] in
                     self?.onSelectIndex?(index)
                 },
@@ -955,6 +1003,9 @@ final class SwitcherHUD {
                 },
                 onToggleMinimize: { [weak self] in
                     self?.onToggleMinimizeIndex?(index)
+                },
+                onSnapZone: { [weak self] zoneIndex in
+                    self?.onSnapZoneIndex?(index, zoneIndex)
                 }
             )
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -964,7 +1015,7 @@ final class SwitcherHUD {
         }
     }
 
-    private func rebuildGridCards(entries: [LiveWindowEntry], selectedIndex: Int, columns: Int) {
+    private func rebuildGridCards(entries: [LiveWindowEntry], selectedIndex: Int, zones: [LayoutZone], columns: Int) {
         for view in gridRowsStack.arrangedSubviews {
             gridRowsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -986,6 +1037,7 @@ final class SwitcherHUD {
                 let card = SwitcherThumbnailCardView(
                     entry: entry,
                     isSelected: cardIndex == selectedIndex,
+                    zones: zones,
                     width: Self.cardWidth,
                     height: Self.cardHeight,
                     onClick: { [weak self] in
@@ -999,6 +1051,9 @@ final class SwitcherHUD {
                     },
                     onToggleMinimize: { [weak self] in
                         self?.onToggleMinimizeIndex?(cardIndex)
+                    },
+                    onSnapZone: { [weak self] zoneIndex in
+                        self?.onSnapZoneIndex?(cardIndex, zoneIndex)
                     }
                 )
                 card.translatesAutoresizingMaskIntoConstraints = false
@@ -1026,6 +1081,74 @@ final class SwitcherHUD {
     private func screenUnderMouse() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(mouse) }
+    }
+}
+
+/// Tiny clickable numbered pill (`1`, `2`, `3`, `4`) shown on hover to place a window straight into a layout zone.
+@MainActor
+private final class HoverZonePillButton: NSView {
+    private let onPress: () -> Void
+    private var trackingAreaRef: NSTrackingArea?
+
+    init(number: Int, tooltip: String, onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        super.init(frame: .zero)
+
+        toolTip = tooltip
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: "\(number)")
+        label.font = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 20),
+            heightAnchor.constraint(equalToConstant: 18),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.95).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onPress()
     }
 }
 

@@ -1,38 +1,54 @@
 import AltSquareCore
 import AppKit
 
-/// Single zone tile rendered inside the FancyZones-style multi-zone preview canvas.
+/// Clean geometric glass zone tile rendered inside the Option-drag and Window Throw preview overlay.
+/// Avoids half-alpha `NSVisualEffectView` (which renders muddy on macOS) in favor of crisp tinted glass
+/// borders and a centered circular zone badge (`1`, `2`, `3`, `4` or icon/label for Fullscreen).
 @MainActor
 private final class ZonePreviewTileView: NSView {
-    private let effectView = NSVisualEffectView()
-    private let tintView = NSView()
-    private let labelField = NSTextField(labelWithString: "")
+    private let badgeCircle = NSView()
+    private let badgeLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
 
-    init(title: String) {
+    init(badgeText: String, subtitle: String? = nil) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = 16
         layer?.masksToBounds = true
 
-        effectView.material = .hudWindow
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.autoresizingMask = [.width, .height]
+        badgeCircle.wantsLayer = true
+        badgeCircle.layer?.cornerRadius = 22
+        badgeCircle.translatesAutoresizingMaskIntoConstraints = false
 
-        tintView.wantsLayer = true
-        tintView.autoresizingMask = [.width, .height]
+        badgeLabel.stringValue = badgeText
+        badgeLabel.alignment = .center
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        labelField.stringValue = title
-        labelField.alignment = .center
-        labelField.translatesAutoresizingMaskIntoConstraints = false
+        badgeCircle.addSubview(badgeLabel)
 
-        addSubview(effectView)
-        addSubview(tintView)
-        addSubview(labelField)
+        subtitleLabel.stringValue = subtitle ?? ""
+        subtitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        subtitleLabel.alignment = .center
+        subtitleLabel.isHidden = (subtitle == nil || subtitle?.isEmpty == true)
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let centerStack = NSStackView(views: [badgeCircle, subtitleLabel])
+        centerStack.orientation = .vertical
+        centerStack.alignment = .centerX
+        centerStack.spacing = 8
+        centerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(centerStack)
 
         NSLayoutConstraint.activate([
-            labelField.centerXAnchor.constraint(equalTo: centerXAnchor),
-            labelField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badgeCircle.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            badgeCircle.heightAnchor.constraint(equalToConstant: 44),
+            badgeLabel.leadingAnchor.constraint(equalTo: badgeCircle.leadingAnchor, constant: 12),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgeCircle.trailingAnchor, constant: -12),
+            badgeLabel.centerYAnchor.constraint(equalTo: badgeCircle.centerYAnchor),
+
+            centerStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            centerStack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
         setHighlighted(false)
@@ -45,41 +61,44 @@ private final class ZonePreviewTileView: NSView {
 
     func setHighlighted(_ highlighted: Bool) {
         if highlighted {
-            effectView.alphaValue = 0.92
-            tintView.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.20).cgColor
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
             layer?.borderWidth = 2.5
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.92).cgColor
-            labelField.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
-            labelField.textColor = .labelColor
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.95).cgColor
+
+            badgeCircle.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.95).cgColor
+            badgeCircle.layer?.borderWidth = 0
+            badgeLabel.font = NSFont.systemFont(ofSize: 18, weight: .bold)
+            badgeLabel.textColor = .white
+            subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.92)
         } else {
-            effectView.alphaValue = 0.42
-            tintView.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.05).cgColor
-            layer?.borderWidth = 1.5
-            layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
-            labelField.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-            labelField.textColor = .secondaryLabelColor
+            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+            layer?.borderWidth = 1.25
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+
+            badgeCircle.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
+            badgeCircle.layer?.borderWidth = 1
+            badgeCircle.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+            badgeLabel.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
+            badgeLabel.textColor = NSColor.white.withAlphaComponent(0.85)
+            subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.55)
         }
     }
 }
 
 /// Non-activating, click-through translucent preview overlay supporting both:
 /// - Single-zone preview (for Window Throw & Fullscreen)
-/// - FancyZones-style multi-zone layout canvas (for Option + Titlebar Drag)
+/// - Multi-zone numbered layout canvas (for Option + Titlebar Drag)
 @MainActor
 final class SnapPreviewOverlay {
     private enum Mode: Equatable {
         case hidden
-        case single(axFrame: CGRect, title: String)
+        case single(axFrame: CGRect, badge: String, subtitle: String?)
         case layout(displayAXFrame: CGRect, preset: ScreenLayoutPreset, highlightedZoneID: String)
     }
 
     private let panel: NSPanel
     private let rootView = NSView()
 
-    // Single-zone preview tile (reused cleanly for Window Throw / Fullscreen)
-    private let singleTile = ZonePreviewTileView(title: "")
-
-    // Multi-zone tiles keyed by LayoutZone.id
     private var zoneTiles: [(zone: LayoutZone, view: ZonePreviewTileView)] = []
     private var currentMode: Mode = .hidden
 
@@ -105,8 +124,10 @@ final class SnapPreviewOverlay {
     }
 
     /// Shows a single highlighted translucent preview frame (used for Window Throw and Fullscreen).
-    func show(axFrame: CGRect, title: String) {
-        let nextMode = Mode.single(axFrame: axFrame, title: title)
+    func show(axFrame: CGRect, title: String, badge: String? = nil) {
+        let resolvedBadge = badge ?? title
+        let resolvedSubtitle = (badge != nil) ? title : nil
+        let nextMode = Mode.single(axFrame: axFrame, badge: resolvedBadge, subtitle: resolvedSubtitle)
         if currentMode == nextMode && panel.isVisible {
             return
         }
@@ -124,19 +145,12 @@ final class SnapPreviewOverlay {
             wasSingleVisible = false
         }
 
-        if singleTile.superview == nil {
-            singleTile.autoresizingMask = [.width, .height]
-            singleTile.setHighlighted(true)
-            rootView.addSubview(singleTile)
-        }
-        // Rebuild label text cleanly via subview lookup? Update via a fresh tile or title helper.
-        singleTile.removeFromSuperview()
-        let freshTile = ZonePreviewTileView(title: title)
-        freshTile.setHighlighted(true)
-        freshTile.frame = CGRect(origin: .zero, size: cocoaFrame.size)
-        freshTile.autoresizingMask = [.width, .height]
+        let tile = ZonePreviewTileView(badgeText: resolvedBadge, subtitle: resolvedSubtitle)
+        tile.setHighlighted(true)
+        tile.frame = CGRect(origin: .zero, size: cocoaFrame.size)
+        tile.autoresizingMask = [.width, .height]
         rootView.subviews.forEach { $0.removeFromSuperview() }
-        rootView.addSubview(freshTile)
+        rootView.addSubview(tile)
 
         if !wasSingleVisible {
             panel.setFrame(cocoaFrame, display: true)
@@ -148,7 +162,7 @@ final class SnapPreviewOverlay {
             }
         } else {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.10
+                context.duration = 0.09
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(cocoaFrame, display: true)
             }
@@ -157,8 +171,8 @@ final class SnapPreviewOverlay {
         currentMode = nextMode
     }
 
-    /// Shows FancyZones-style outlines of all zones in `layout` on `displayVisibleAXFrame`,
-    /// highlighting the hovered zone (or switching to single Fullscreen preview if targeting Fullscreen).
+    /// Shows clean numbered outlines (`1`, `2`, `3`, `4`) of all zones in `layout` on `displayVisibleAXFrame`,
+    /// lighting up the hovered zone (or switching to Fullscreen preview if targeting Fullscreen).
     func showLayoutZones(
         displayVisibleAXFrame: CGRect,
         layout: ScreenLayoutPreset,
@@ -166,7 +180,7 @@ final class SnapPreviewOverlay {
     ) {
         switch highlightedTarget {
         case .fullscreen:
-            show(axFrame: displayVisibleAXFrame, title: "Fullscreen")
+            show(axFrame: displayVisibleAXFrame, title: "Fullscreen", badge: "F")
             return
 
         case let .zone(activeZone):
@@ -179,7 +193,6 @@ final class SnapPreviewOverlay {
                 return
             }
 
-            // Fast path: same display & preset already visible — just flip highlight states with zero rebuild.
             if case let .layout(existingFrame, existingPreset, _) = currentMode,
                existingFrame == displayVisibleAXFrame,
                existingPreset == layout,
@@ -191,7 +204,6 @@ final class SnapPreviewOverlay {
                 return
             }
 
-            // Build all zone tiles inside a single transparent panel spanning `displayVisibleAXFrame`.
             let primaryHeight = DisplayProvider.primaryScreenHeight()
             let panelCocoaFrame = CoordinateConverter.axToCocoa(displayVisibleAXFrame, primaryScreenHeight: primaryHeight)
 
@@ -200,7 +212,7 @@ final class SnapPreviewOverlay {
             rootView.frame = CGRect(origin: .zero, size: panelCocoaFrame.size)
 
             for zone in layout.zones {
-                let zoneAX = zone.frame(in: displayVisibleAXFrame).insetBy(dx: 8, dy: 8)
+                let zoneAX = zone.frame(in: displayVisibleAXFrame).insetBy(dx: 7, dy: 7)
                 let zoneCocoa = CoordinateConverter.axToCocoa(zoneAX, primaryScreenHeight: primaryHeight)
                 let localRect = CGRect(
                     x: zoneCocoa.origin.x - panelCocoaFrame.origin.x,
@@ -209,8 +221,7 @@ final class SnapPreviewOverlay {
                     height: zoneCocoa.size.height
                 )
 
-                let title = "\(zone.index + 1) · \(zone.displayName)"
-                let tile = ZonePreviewTileView(title: title)
+                let tile = ZonePreviewTileView(badgeText: "\(zone.index + 1)")
                 tile.frame = localRect
                 tile.setHighlighted(zone.id == activeZone.id)
                 rootView.addSubview(tile)

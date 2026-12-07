@@ -47,6 +47,9 @@ final class WindowSwitcherController {
         self.hud.onToggleMinimizeIndex = { [weak self] index in
             self?.toggleMinimizeWindow(at: index)
         }
+        self.hud.onSnapZoneIndex = { [weak self] rowIndex, zoneIndex in
+            self?.commit(index: rowIndex, zoneIndex: zoneIndex)
+        }
     }
 
     /// Handles `Opt + Tab` (or `Opt + Shift + Tab`): opens all-windows HUD if closed, otherwise steps selection.
@@ -212,6 +215,12 @@ final class WindowSwitcherController {
         guard state.isVisible else { return }
         state.select(index: index)
         commitCurrent(snappingTo: snapAction)
+    }
+
+    func commit(index: Int, zoneIndex: Int) {
+        guard state.isVisible else { return }
+        state.select(index: index)
+        commitCurrent(zoneIndex: zoneIndex)
     }
 
     func hover(index: Int) {
