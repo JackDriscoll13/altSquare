@@ -144,42 +144,78 @@ public struct SwitcherGridMetrics: Equatable, Sendable {
     }
 }
 
-/// Complete persisted shortcut, switcher, and per-display screen layout configuration for altSquare.
+/// One connected screen inside a `ScreenSetup`, with the layout chosen for it in that setup.
+public struct SetupScreen: Codable, Equatable, Sendable, Hashable {
+    /// Stable screen identity (`DisplayInfo.id`), the same every time this screen is connected.
+    public let id: String
+    public var name: String
+    public var layout: ScreenLayoutPreset
+
+    public init(id: String, name: String, layout: ScreenLayoutPreset) {
+        self.id = id
+        self.name = name
+        self.layout = layout
+    }
+}
+
+/// A remembered combination of connected screens (e.g. "laptop only" or "laptop + monitor"),
+/// each with its own layout. Screens are kept in left-to-right order as last seen.
+public struct ScreenSetup: Codable, Equatable, Sendable, Hashable {
+    public var screens: [SetupScreen]
+
+    public init(screens: [SetupScreen]) {
+        self.screens = screens
+    }
+
+    /// Identifies a setup by which screens are connected, regardless of their arrangement.
+    public var key: String {
+        Self.key(forScreenIDs: screens.map(\.id))
+    }
+
+    public static func key(forScreenIDs ids: [String]) -> String {
+        ids.sorted().joined(separator: "+")
+    }
+
+    public var displayName: String {
+        screens.enumerated()
+            .map { index, screen in screen.name.isEmpty ? "Display \(index + 1)" : screen.name }
+            .joined(separator: " + ")
+    }
+}
+
+/// Complete persisted shortcut, switcher, and screen layout configuration for altSquare.
 public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var snapShortcuts: [SnapAction: KeyShortcut]
     public var throwModifier: ThrowModifierPreset
     public var switcherLayout: SwitcherLayout
-    public var activeScreenLayout: ScreenLayoutPreset
-    public var enabledScreenLayouts: [ScreenLayoutPreset]
-    /// Optional per-display overrides keyed by `DisplayInfo.id`. Displays without an entry fall back to `activeScreenLayout`.
-    public var displayScreenLayouts: [String: ScreenLayoutPreset]
+    /// Every combination of screens seen so far, in the order first seen.
+    public var setups: [ScreenSetup]
+    /// Key of the setup matching the screens connected right now.
+    public var currentSetupKey: String?
+
+    /// Layout given to a screen that has never been seen in any setup.
+    public static let defaultScreenLayout: ScreenLayoutPreset = .halves
 
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
         throwModifier: ThrowModifierPreset,
         switcherLayout: SwitcherLayout = .horizontalThumbnails,
-        activeScreenLayout: ScreenLayoutPreset = .halves,
-        enabledScreenLayouts: [ScreenLayoutPreset] = [.halves],
-        displayScreenLayouts: [String: ScreenLayoutPreset] = [:]
+        setups: [ScreenSetup] = [],
+        currentSetupKey: String? = nil
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
         self.switcherLayout = switcherLayout
-        self.activeScreenLayout = activeScreenLayout
-        self.displayScreenLayouts = displayScreenLayouts
-        self.enabledScreenLayouts = Self.normalizeEnabledLayouts(
-            enabledScreenLayouts,
-            ensuringActive: activeScreenLayout
-        )
+        self.setups = setups
+        self.currentSetupKey = currentSetupKey
     }
 
     private enum CodingKeys: String, CodingKey {
         case snapShortcuts
         case throwModifier
         case switcherLayout
-        case activeScreenLayout
-        case enabledScreenLayouts
-        case displayScreenLayouts
+        case setups
+        case currentSetupKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -187,15 +223,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         snapShortcuts = try container.decode([SnapAction: KeyShortcut].self, forKey: .snapShortcuts)
         throwModifier = try container.decode(ThrowModifierPreset.self, forKey: .throwModifier)
         switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
-        let decodedActive = try container.decodeIfPresent(ScreenLayoutPreset.self, forKey: .activeScreenLayout) ?? .halves
-        let decodedEnabled = try container.decodeIfPresent([ScreenLayoutPreset].self, forKey: .enabledScreenLayouts) ?? [.halves]
-        let decodedPerDisplay = try container.decodeIfPresent([String: ScreenLayoutPreset].self, forKey: .displayScreenLayouts) ?? [:]
-        activeScreenLayout = decodedActive
-        displayScreenLayouts = decodedPerDisplay
-        enabledScreenLayouts = Self.normalizeEnabledLayouts(
-            decodedEnabled,
-            ensuringActive: decodedActive
-        )
+        setups = try container.decodeIfPresent([ScreenSetup].self, forKey: .setups) ?? []
+        currentSetupKey = try container.decodeIfPresent(String.self, forKey: .currentSetupKey)
     }
 
     public static let defaults = ShortcutBindings(
@@ -205,73 +234,74 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             .fullscreen: KeyShortcut(keyCode: KeyShortcut.returnKeyCode, modifiers: [.command, .option]),
         ],
         throwModifier: .commandOption,
-        switcherLayout: .horizontalThumbnails,
-        activeScreenLayout: .halves,
-        enabledScreenLayouts: [.halves],
-        displayScreenLayouts: [:]
+        switcherLayout: .horizontalThumbnails
     )
 
-    /// Returns the active layout for `displayID` (falling back to the global default `activeScreenLayout`).
+    /// The setup matching the screens connected right now, if one has been entered.
+    public var currentSetup: ScreenSetup? {
+        guard let currentSetupKey else { return nil }
+        return setups.first { $0.key == currentSetupKey }
+    }
+
+    /// Returns the layout for `displayID` in the current setup.
     public func screenLayout(forDisplayID displayID: String?) -> ScreenLayoutPreset {
-        guard let displayID else { return activeScreenLayout }
-        return displayScreenLayouts[displayID] ?? activeScreenLayout
+        guard let displayID,
+              let screen = currentSetup?.screens.first(where: { $0.id == displayID })
+        else {
+            return Self.defaultScreenLayout
+        }
+        return screen.layout
     }
 
-    /// Returns presets to show in the Menu Bar submenu for a given display:
-    /// all enabled menu bar presets plus that display's own active layout (deduplicated in canonical order).
-    public func menuBarScreenLayouts(forDisplayID displayID: String?) -> [ScreenLayoutPreset] {
-        var set = Set(enabledScreenLayouts)
-        set.insert(screenLayout(forDisplayID: displayID))
-        return ScreenLayoutPreset.allCases.filter { set.contains($0) }
-    }
-
-    /// Returns updated bindings with `preset` set as the global default (and ensures it is enabled in the menu bar).
-    public func settingActiveScreenLayout(_ preset: ScreenLayoutPreset) -> ShortcutBindings {
+    /// Makes the given connected screens the current setup.
+    ///
+    /// A setup seen before keeps its layouts (only names and order are refreshed). A setup seen for the
+    /// first time starts each screen on the layout it had in the setup being left, else in any other
+    /// setup, else `defaultScreenLayout`.
+    public func enteringSetup(screens connected: [(id: String, name: String)]) -> ShortcutBindings {
         var copy = self
-        copy.activeScreenLayout = preset
-        copy.enabledScreenLayouts = Self.normalizeEnabledLayouts(
-            copy.enabledScreenLayouts,
-            ensuringActive: preset
-        )
-        return copy
-    }
+        let key = ScreenSetup.key(forScreenIDs: connected.map(\.id))
+        copy.currentSetupKey = key
 
-    /// Assigns `preset` to a specific display without mutating other displays or cluttering their Menu Bar toggles.
-    public func settingScreenLayout(_ preset: ScreenLayoutPreset, forDisplayID displayID: String) -> ShortcutBindings {
-        var copy = self
-        copy.displayScreenLayouts[displayID] = preset
-        return copy
-    }
-
-    /// Toggles whether `preset` appears in the menu bar dropdown while guaranteeing at least one layout remains enabled.
-    /// Does not override explicit per-display default assignments.
-    public func settingScreenLayout(_ preset: ScreenLayoutPreset, enabled: Bool) -> ShortcutBindings {
-        var copy = self
-        var set = Set(copy.enabledScreenLayouts)
-        if enabled {
-            set.insert(preset)
-        } else {
-            guard set.count > 1 || !set.contains(preset) else {
-                return copy
+        if let index = copy.setups.firstIndex(where: { $0.key == key }) {
+            let existing = copy.setups[index]
+            copy.setups[index].screens = connected.map { item in
+                let layout = existing.screens.first { $0.id == item.id }?.layout ?? Self.defaultScreenLayout
+                return SetupScreen(id: item.id, name: item.name, layout: layout)
             }
-            set.remove(preset)
+            return copy
         }
-        let ordered = ScreenLayoutPreset.allCases.filter { set.contains($0) }
-        copy.enabledScreenLayouts = ordered.isEmpty ? [.halves] : ordered
-        let fallback = copy.enabledScreenLayouts[0]
-        if !copy.enabledScreenLayouts.contains(copy.activeScreenLayout) {
-            copy.activeScreenLayout = fallback
+
+        let previous = currentSetup
+        let screens = connected.map { item in
+            let inherited = previous?.screens.first { $0.id == item.id }?.layout
+                ?? setups.reversed().lazy.compactMap { $0.screens.first { $0.id == item.id }?.layout }.first
+            return SetupScreen(id: item.id, name: item.name, layout: inherited ?? Self.defaultScreenLayout)
         }
+        copy.setups.append(ScreenSetup(screens: screens))
         return copy
     }
 
-    private static func normalizeEnabledLayouts(
-        _ layouts: [ScreenLayoutPreset],
-        ensuringActive active: ScreenLayoutPreset
-    ) -> [ScreenLayoutPreset] {
-        var set = Set(layouts)
-        set.insert(active)
-        return ScreenLayoutPreset.allCases.filter { set.contains($0) }
+    /// Assigns `preset` to a screen in the current setup only; other setups are left alone.
+    public func settingScreenLayout(_ preset: ScreenLayoutPreset, forDisplayID displayID: String) -> ShortcutBindings {
+        guard let currentSetupKey else { return self }
+        return settingScreenLayout(preset, forDisplayID: displayID, inSetupWithKey: currentSetupKey)
+    }
+
+    /// Assigns `preset` to a screen in a specific remembered setup (connected or not).
+    public func settingScreenLayout(
+        _ preset: ScreenLayoutPreset,
+        forDisplayID displayID: String,
+        inSetupWithKey key: String
+    ) -> ShortcutBindings {
+        var copy = self
+        guard let setupIndex = copy.setups.firstIndex(where: { $0.key == key }),
+              let screenIndex = copy.setups[setupIndex].screens.firstIndex(where: { $0.id == displayID })
+        else {
+            return self
+        }
+        copy.setups[setupIndex].screens[screenIndex].layout = preset
+        return copy
     }
 
     public func shortcut(for action: SnapAction) -> KeyShortcut? {

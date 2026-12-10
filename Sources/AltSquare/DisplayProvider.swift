@@ -21,12 +21,7 @@ enum DisplayProvider {
         let primaryHeight = primary.frame.height
 
         let raw: [DisplayInfo] = screens.enumerated().map { index, screen in
-            let screenID: String
-            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-                screenID = number.stringValue
-            } else {
-                screenID = "screen-\(index)"
-            }
+            let screenID = stableID(for: screen, index: index)
 
             let axFrame = CoordinateConverter.cocoaToAX(screen.frame, primaryScreenHeight: primaryHeight)
             let axVisible = CoordinateConverter.cocoaToAX(screen.visibleFrame, primaryScreenHeight: primaryHeight)
@@ -44,6 +39,20 @@ enum DisplayProvider {
             }
             return lhs.frame.minY < rhs.frame.minY
         }
+    }
+
+    /// Identity that stays the same each time a screen is connected, so its layout can be remembered.
+    /// Uses the system's per-display UUID; the session-only screen number is a last resort.
+    private static func stableID(for screen: NSScreen, index: Int) -> String {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return "screen-\(index)"
+        }
+        let displayID = CGDirectDisplayID(number.uint32Value)
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
+           let string = CFUUIDCreateString(nil, uuid) as String? {
+            return string
+        }
+        return number.stringValue
     }
 
     /// Builds the continuous global zone list (`1`, `2`, `3`, …) across all connected displays.

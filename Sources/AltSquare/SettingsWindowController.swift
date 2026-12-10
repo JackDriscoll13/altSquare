@@ -153,7 +153,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Select a display, then click a layout to set its default. Use the toggles to choose which presets appear in the Menu Bar.")
+        let subtitle = NSTextField(wrappingLabelWithString: "Pick a layout for each screen. Your choice is remembered for this combination of screens.")
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
         subtitle.preferredMaxLayoutWidth = Self.windowWidth - 40
@@ -182,29 +182,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let columnHeaders = NSView()
         columnHeaders.translatesAutoresizingMaskIntoConstraints = false
 
-        let presetHeader = NSTextField(labelWithString: "DEFAULT LAYOUT")
+        let presetHeader = NSTextField(labelWithString: "LAYOUT")
         presetHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         presetHeader.textColor = .tertiaryLabelColor
         presetHeader.lineBreakMode = .byTruncatingTail
         presetHeader.translatesAutoresizingMaskIntoConstraints = false
         presetColumnHeaderLabel = presetHeader
 
-        let menuBarHeader = NSTextField(labelWithString: "IN MENU BAR")
-        menuBarHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        menuBarHeader.textColor = .tertiaryLabelColor
-        menuBarHeader.translatesAutoresizingMaskIntoConstraints = false
-        menuBarHeader.setContentCompressionResistancePriority(.required, for: .horizontal)
-
         columnHeaders.addSubview(presetHeader)
-        columnHeaders.addSubview(menuBarHeader)
         NSLayoutConstraint.activate([
             presetHeader.leadingAnchor.constraint(equalTo: columnHeaders.leadingAnchor, constant: 4),
-            presetHeader.trailingAnchor.constraint(lessThanOrEqualTo: menuBarHeader.leadingAnchor, constant: -12),
+            presetHeader.trailingAnchor.constraint(lessThanOrEqualTo: columnHeaders.trailingAnchor, constant: -4),
             presetHeader.topAnchor.constraint(equalTo: columnHeaders.topAnchor, constant: 4),
             presetHeader.bottomAnchor.constraint(equalTo: columnHeaders.bottomAnchor),
-
-            menuBarHeader.trailingAnchor.constraint(equalTo: columnHeaders.trailingAnchor, constant: -4),
-            menuBarHeader.centerYAnchor.constraint(equalTo: presetHeader.centerYAnchor),
         ])
         stack.addArrangedSubview(columnHeaders)
         columnHeaders.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -213,17 +203,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let row = LayoutPresetRowView(
                 preset: preset,
                 onActivate: { [weak self] in
-                    guard let self else { return }
-                    if let displayID = self.selectedDisplayID {
-                        self.shortcutStore.setScreenLayout(preset, forDisplayID: displayID)
-                    } else {
-                        self.shortcutStore.setActiveScreenLayout(preset)
-                    }
+                    guard let self, let displayID = self.selectedDisplayID else { return }
+                    self.shortcutStore.setScreenLayout(preset, forDisplayID: displayID)
                     self.refreshUI()
-                },
-                onToggleEnabled: { [weak self] enabled in
-                    self?.shortcutStore.setScreenLayout(preset, enabled: enabled)
-                    self?.refreshUI()
                 }
             )
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -459,8 +441,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func refreshUI() {
         let bindings = shortcutStore.bindings
-        let enabledSet = Set(bindings.enabledScreenLayouts)
-        let onlyOneEnabled = enabledSet.count <= 1
         let allWorkspaceZones = DisplayProvider.workspaceZones(for: bindings)
 
         // Update multi-monitor display picker with live continuous zone ranges (e.g. "Built-in (1)" | "DELL (2–3)").
@@ -487,9 +467,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
            let selID = selectedDisplayID,
            let display = connectedDisplays.first(where: { $0.id == selID }) {
             let name = display.name.isEmpty ? "SELECTED DISPLAY" : display.name.uppercased()
-            presetColumnHeaderLabel?.stringValue = "DEFAULT FOR \(name)"
+            presetColumnHeaderLabel?.stringValue = "LAYOUT FOR \(name)"
         } else {
-            presetColumnHeaderLabel?.stringValue = "DEFAULT LAYOUT"
+            presetColumnHeaderLabel?.stringValue = "LAYOUT"
         }
         let startingZoneNumber: Int
         if let selID = selectedDisplayID,
@@ -500,13 +480,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         for preset in ScreenLayoutPreset.allCases {
-            let isEnabled = enabledSet.contains(preset)
-            let isActive = (currentDisplayLayout == preset)
-            let canDisable = !(isEnabled && onlyOneEnabled)
             layoutRows[preset]?.configure(
-                isActive: isActive,
-                isEnabled: isEnabled,
-                canDisable: canDisable,
+                isActive: currentDisplayLayout == preset,
                 startingZoneNumber: startingZoneNumber
             )
         }
@@ -653,13 +628,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 @MainActor
 private final class LayoutPresetRowView: NSView {
     private let onActivate: () -> Void
-    private let onToggleEnabled: (Bool) -> Void
 
     private let radioIndicator = RadioIndicatorView()
     private let wireframeView: LayoutWireframeView
     private let activeBadge = NSView()
-    private let activeBadgeLabel = NSTextField(labelWithString: "Default")
-    private let toggleSwitch = NSSwitch()
+    private let activeBadgeLabel = NSTextField(labelWithString: "Active")
 
     private var isActiveRow = false
     private var isHovered = false
@@ -667,11 +640,9 @@ private final class LayoutPresetRowView: NSView {
 
     init(
         preset: ScreenLayoutPreset,
-        onActivate: @escaping () -> Void,
-        onToggleEnabled: @escaping (Bool) -> Void
+        onActivate: @escaping () -> Void
     ) {
         self.onActivate = onActivate
-        self.onToggleEnabled = onToggleEnabled
         self.wireframeView = LayoutWireframeView(preset: preset)
         super.init(frame: .zero)
 
@@ -713,16 +684,10 @@ private final class LayoutPresetRowView: NSView {
             activeBadgeLabel.bottomAnchor.constraint(equalTo: activeBadge.bottomAnchor, constant: -3),
         ])
 
-        toggleSwitch.controlSize = .small
-        toggleSwitch.target = self
-        toggleSwitch.action = #selector(switchToggled)
-        toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
-
         addSubview(radioIndicator)
         addSubview(wireframeView)
         addSubview(textStack)
         addSubview(activeBadge)
-        addSubview(toggleSwitch)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 56),
@@ -741,10 +706,7 @@ private final class LayoutPresetRowView: NSView {
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: activeBadge.leadingAnchor, constant: -10),
 
-            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            toggleSwitch.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            activeBadge.trailingAnchor.constraint(equalTo: toggleSwitch.leadingAnchor, constant: -12),
+            activeBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             activeBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -785,19 +747,14 @@ private final class LayoutPresetRowView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let pointInSwitch = toggleSwitch.convert(event.locationInWindow, from: nil)
-        if !toggleSwitch.bounds.contains(pointInSwitch) {
-            onActivate()
-        }
+        onActivate()
     }
 
-    func configure(isActive: Bool, isEnabled: Bool, canDisable: Bool, startingZoneNumber: Int) {
+    func configure(isActive: Bool, startingZoneNumber: Int) {
         isActiveRow = isActive
         activeBadge.isHidden = !isActive
         radioIndicator.isSelected = isActive
         wireframeView.configure(isActive: isActive, startingZoneNumber: startingZoneNumber)
-        toggleSwitch.state = isEnabled ? .on : .off
-        toggleSwitch.isEnabled = canDisable
         updateCardAppearance()
     }
 
@@ -814,9 +771,6 @@ private final class LayoutPresetRowView: NSView {
         }
     }
 
-    @objc private func switchToggled() {
-        onToggleEnabled(toggleSwitch.state == .on)
-    }
 }
 
 /// Crisp circular radio button indicator signaling which layout is the active default for the selected display.

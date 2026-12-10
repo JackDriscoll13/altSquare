@@ -339,33 +339,18 @@ run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, an
     expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t1.frame(in: visible), in: visible, layout: .thirds), .zone(t2))
     expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t2.frame(in: visible), in: visible, layout: .thirds), .zone(t0), "wraps around")
     expectEqual(LayoutNavigation.resolveTarget(for: .leftHalf, currentFrame: t0.frame(in: visible), in: visible, layout: .thirds), .zone(t2), "wraps backward")
-
-    // Enabled layouts config defaults to [.halves], enforces >= 1 enabled, and falls back if active unchecked
-    var cfg = ShortcutBindings.defaults
-    expectEqual(cfg.activeScreenLayout, .halves)
-    expectEqual(cfg.enabledScreenLayouts, [.halves])
-    expectEqual(cfg.settingScreenLayout(.halves, enabled: false).enabledScreenLayouts, [.halves], "cannot disable last layout")
-
-    cfg = cfg.settingScreenLayout(.twoThirdsLeft, enabled: true)
-    expectEqual(cfg.enabledScreenLayouts, [.halves, .twoThirdsLeft])
-    cfg = cfg.settingActiveScreenLayout(.twoThirdsLeft)
-    expectEqual(cfg.activeScreenLayout, .twoThirdsLeft)
-    cfg = cfg.settingScreenLayout(.twoThirdsLeft, enabled: false)
-    expectEqual(cfg.activeScreenLayout, .halves, "falls back to remaining enabled layout")
-    expectEqual(cfg.enabledScreenLayouts, [.halves])
 }
 
 run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (e.g. 1=Laptop Full, 2-3=27in Halves)") {
-    var cfg = ShortcutBindings.defaults
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [
+        (id: laptopDisplay.id, name: "Laptop"),
+        (id: monitor27.id, name: "Monitor"),
+    ])
     cfg = cfg.settingScreenLayout(.fullscreen, forDisplayID: laptopDisplay.id)
     cfg = cfg.settingScreenLayout(.halves, forDisplayID: monitor27.id)
 
     expectEqual(cfg.screenLayout(forDisplayID: laptopDisplay.id), .fullscreen)
     expectEqual(cfg.screenLayout(forDisplayID: monitor27.id), .halves)
-    // Per-display defaults don't clutter other displays' Menu Bar lists
-    expectEqual(cfg.enabledScreenLayouts, [.halves])
-    expectEqual(cfg.menuBarScreenLayouts(forDisplayID: laptopDisplay.id), [.fullscreen, .halves])
-    expectEqual(cfg.menuBarScreenLayouts(forDisplayID: monitor27.id), [.halves])
 
     // Pass displays out of order to verify deterministic left-to-right numbering
     let zones = WorkspaceZoneMap.build(displays: [monitor27, laptopDisplay]) { display in
@@ -389,11 +374,70 @@ run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (
     expectEqual(WorkspaceZoneMap.numberRangeLabel(for: monitor27.id, in: zones), "2–3")
 
     // Unplugging 27" monitor collapses smoothly to just laptop's Zone 1
+    cfg = cfg.enteringSetup(screens: [(id: laptopDisplay.id, name: "Laptop")])
     let laptopOnly = WorkspaceZoneMap.build(displays: [laptopDisplay]) { display in
         cfg.screenLayout(forDisplayID: display.id)
     }
     expectEqual(laptopOnly.count, 1)
     expectEqual(laptopOnly[0].globalNumber, 1)
+}
+
+run("Screen layouts are remembered per setup: new setups inherit, edits stay local, old setups come back intact") {
+    let laptop = (id: "laptop", name: "Built-in Display")
+    let monitor = (id: "monitor", name: "Studio Display")
+
+    // A never-seen screen starts on Halves
+    var cfg = ShortcutBindings.defaults
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .halves, "no setup entered yet")
+    cfg = cfg.enteringSetup(screens: [laptop])
+    expectEqual(cfg.setups.count, 1)
+    expectEqual(cfg.currentSetup?.displayName, "Built-in Display")
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .halves)
+
+    // Docking for the first time: the laptop keeps what it had, the new monitor starts on Halves
+    cfg = cfg.settingScreenLayout(.twoThirdsLeft, forDisplayID: "laptop")
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+    expectEqual(cfg.setups.count, 2)
+    expectEqual(cfg.currentSetup?.displayName, "Built-in Display + Studio Display")
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .twoThirdsLeft, "inherits from the setup being left")
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .halves)
+
+    // Changing layouts while docked leaves laptop-only alone
+    cfg = cfg.settingScreenLayout(.fullscreen, forDisplayID: "laptop")
+    cfg = cfg.settingScreenLayout(.thirds, forDisplayID: "monitor")
+    cfg = cfg.enteringSetup(screens: [laptop])
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .twoThirdsLeft, "laptop-only is untouched by docked edits")
+
+    // Monitor only (lid closed) is a third setup and inherits the monitor's last layout
+    cfg = cfg.enteringSetup(screens: [monitor])
+    expectEqual(cfg.setups.count, 3)
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .thirds)
+
+    // Re-docking restores the docked layouts; arrangement order does not create a new setup
+    cfg = cfg.enteringSetup(screens: [monitor, laptop])
+    expectEqual(cfg.setups.count, 3, "same screens in a different order is the same setup")
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .fullscreen)
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .thirds)
+    expectEqual(cfg.currentSetup?.displayName, "Studio Display + Built-in Display", "names follow current left-to-right order")
+
+    // A setup that is not connected can still be edited by key
+    let laptopOnlyKey = ScreenSetup.key(forScreenIDs: ["laptop"])
+    cfg = cfg.settingScreenLayout(.quadrants, forDisplayID: "laptop", inSetupWithKey: laptopOnlyKey)
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .fullscreen, "current setup unchanged")
+    cfg = cfg.enteringSetup(screens: [laptop])
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .quadrants)
+
+    // Survives a save/load round trip, and settings saved before setups existed still load
+    let data = try! JSONEncoder().encode(cfg)
+    expectEqual(try! JSONDecoder().decode(ShortcutBindings.self, from: data), cfg)
+    let legacy = try! JSONEncoder().encode(ShortcutBindings.defaults)
+    var legacyObject = try! JSONSerialization.jsonObject(with: legacy) as! [String: Any]
+    legacyObject["setups"] = nil
+    legacyObject["activeScreenLayout"] = "thirds"
+    let legacyData = try! JSONSerialization.data(withJSONObject: legacyObject)
+    let decodedLegacy = try! JSONDecoder().decode(ShortcutBindings.self, from: legacyData)
+    expectEqual(decodedLegacy.setups.count, 0)
+    expectEqual(decodedLegacy.snapShortcuts, ShortcutBindings.defaults.snapShortcuts)
 }
 
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")

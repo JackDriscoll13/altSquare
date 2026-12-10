@@ -22,7 +22,8 @@ extension ModifierFlags {
     }
 }
 
-/// Persists customizable keyboard shortcuts and Window Throw modifier in `UserDefaults`.
+/// Persists shortcuts, the Window Throw modifier, and per-setup screen layouts in `UserDefaults`,
+/// and keeps the current setup in step with the screens that are connected.
 @MainActor
 final class ShortcutStore {
     private static let storageKey = "altSquare.shortcutBindings.v1"
@@ -30,6 +31,7 @@ final class ShortcutStore {
     private let defaults: UserDefaults
     private(set) var bindings: ShortcutBindings
     var onChange: (() -> Void)?
+    private var screenObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -38,6 +40,18 @@ final class ShortcutStore {
             self.bindings = decoded
         } else {
             self.bindings = .defaults
+        }
+
+        // Registered before any other screen-change observer so they all read the new setup.
+        syncCurrentSetup()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncCurrentSetup()
+            }
         }
     }
 
@@ -56,23 +70,24 @@ final class ShortcutStore {
         save()
     }
 
-    func setActiveScreenLayout(_ layout: ScreenLayoutPreset) {
-        bindings = bindings.settingActiveScreenLayout(layout)
-        save()
-    }
-
     func setScreenLayout(_ layout: ScreenLayoutPreset, forDisplayID displayID: String) {
         bindings = bindings.settingScreenLayout(layout, forDisplayID: displayID)
         save()
     }
 
-    func setScreenLayout(_ layout: ScreenLayoutPreset, enabled: Bool) {
-        bindings = bindings.settingScreenLayout(layout, enabled: enabled)
+    /// Points the bindings at the setup matching the connected screens, creating it the first time it is seen.
+    func syncCurrentSetup() {
+        let screens = DisplayProvider.currentDisplays().map { (id: $0.id, name: $0.name) }
+        guard !screens.isEmpty else { return }
+        let updated = bindings.enteringSetup(screens: screens)
+        guard updated != bindings else { return }
+        bindings = updated
         save()
     }
 
     func resetToDefaults() {
         bindings = .defaults
+        syncCurrentSetup()
         save()
     }
 
