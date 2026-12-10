@@ -2,7 +2,7 @@ import AltSquareCore
 import AppKit
 
 /// Small views used by the Settings "Screen Layouts" tab: the setups list and the screen tiles
-/// of the selected setup.
+/// (outline, name and layout menu) of the selected setup.
 
 /// A view that reports clicks and shows a pointing-hand cursor.
 @MainActor
@@ -19,15 +19,15 @@ class ClickableView: NSView {
     }
 }
 
-/// Draws one screen cut into its layout's zones, optionally numbered.
+/// Draws one screen as a single outline, cut into its layout's numbered zones by thin divider lines.
 @MainActor
 final class LayoutWireframeView: NSView {
-    private var preset: ScreenLayoutPreset
-    private var isActive = false
-    private var startingZoneNumber: Int?
+    private let preset: ScreenLayoutPreset
+    private let startingZoneNumber: Int
 
-    init(preset: ScreenLayoutPreset) {
+    init(preset: ScreenLayoutPreset, startingZoneNumber: Int) {
         self.preset = preset
+        self.startingZoneNumber = startingZoneNumber
         super.init(frame: .zero)
     }
 
@@ -36,60 +36,53 @@ final class LayoutWireframeView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    /// Pass `startingZoneNumber: nil` to draw the zones without numbers.
-    func configure(preset: ScreenLayoutPreset, isActive: Bool, startingZoneNumber: Int?) {
-        self.preset = preset
-        self.isActive = isActive
-        self.startingZoneNumber = startingZoneNumber
-        needsDisplay = true
-    }
+    override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let outerRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let corner = min(8, bounds.height * 0.12)
-        NSColor.labelColor.withAlphaComponent(0.06).setFill()
-        NSBezierPath(roundedRect: outerRect, xRadius: corner, yRadius: corner).fill()
+        let screenRect = bounds.insetBy(dx: 1, dy: 1)
+        let outline = NSBezierPath(roundedRect: screenRect, xRadius: 6, yRadius: 6)
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        outline.fill()
 
-        let inner = outerRect.insetBy(dx: 2.5, dy: 2.5)
-        let fillColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.28)
-            : NSColor.labelColor.withAlphaComponent(0.10)
-        let strokeColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.85)
-            : NSColor.secondaryLabelColor.withAlphaComponent(0.45)
-        let numberColor = isActive ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
-
-        let fontSize = max(9, min(15, bounds.height * 0.16))
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-            .foregroundColor: numberColor,
-        ]
-
+        // Dividers are clipped to the outline so they meet its rounded corners cleanly.
+        NSGraphicsContext.saveGraphicsState()
+        outline.addClip()
+        NSColor.secondaryLabelColor.withAlphaComponent(0.45).setStroke()
         for zone in preset.zones {
-            let rect = NSRect(
-                x: inner.minX + zone.x * inner.width,
-                y: inner.minY + (1.0 - zone.y - zone.height) * inner.height,
-                width: zone.width * inner.width,
-                height: zone.height * inner.height
-            ).insetBy(dx: 1.25, dy: 1.25)
-
-            let path = NSBezierPath(roundedRect: rect, xRadius: corner * 0.5, yRadius: corner * 0.5)
-            fillColor.setFill()
-            path.fill()
-            strokeColor.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-
-            if let startingZoneNumber {
-                let text = NSString(string: "\(startingZoneNumber + zone.index)")
-                let size = text.size(withAttributes: attributes)
-                text.draw(
-                    at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-                    withAttributes: attributes
-                )
+            let rect = zone.frame(in: screenRect)
+            let dividers = NSBezierPath()
+            dividers.lineWidth = 1
+            if rect.maxX < screenRect.maxX - 0.5 {
+                dividers.move(to: NSPoint(x: rect.maxX, y: rect.minY))
+                dividers.line(to: NSPoint(x: rect.maxX, y: rect.maxY))
             }
+            if rect.maxY < screenRect.maxY - 0.5 {
+                dividers.move(to: NSPoint(x: rect.minX, y: rect.maxY))
+                dividers.line(to: NSPoint(x: rect.maxX, y: rect.maxY))
+            }
+            dividers.stroke()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.secondaryLabelColor.withAlphaComponent(0.7).setStroke()
+        outline.lineWidth = 1.5
+        outline.stroke()
+
+        let fontSize = max(10, min(15, bounds.height * 0.16))
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        for zone in preset.zones {
+            let rect = zone.frame(in: screenRect)
+            let text = NSString(string: "\(startingZoneNumber + zone.index)")
+            let size = text.size(withAttributes: attributes)
+            text.draw(
+                at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                withAttributes: attributes
+            )
         }
     }
 }
@@ -137,40 +130,73 @@ final class SetupListRowView: ClickableView {
     }
 }
 
-/// One screen of the selected setup: a numbered wireframe drawn to scale, with the screen's name underneath.
+/// One screen of a setup: its outline drawn to scale, its name, and a menu to choose its layout.
 @MainActor
-final class ScreenTileView: ClickableView {
-    init(screen: SetupScreen, startingZoneNumber: Int, isSelected: Bool, wireframeSize: CGSize) {
+final class ScreenTileView: NSView {
+    private let onSelectLayout: (ScreenLayoutPreset) -> Void
+
+    init(
+        screen: SetupScreen,
+        startingZoneNumber: Int,
+        wireframeSize: CGSize,
+        onSelectLayout: @escaping (ScreenLayoutPreset) -> Void
+    ) {
+        self.onSelectLayout = onSelectLayout
         super.init(frame: .zero)
 
-        let wireframe = LayoutWireframeView(preset: screen.layout)
-        wireframe.configure(preset: screen.layout, isActive: isSelected, startingZoneNumber: startingZoneNumber)
+        let wireframe = LayoutWireframeView(preset: screen.layout, startingZoneNumber: startingZoneNumber)
         wireframe.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = NSTextField(labelWithString: screen.name.isEmpty ? "Display" : screen.name)
-        nameLabel.font = NSFont.systemFont(ofSize: 11.5, weight: isSelected ? .medium : .regular)
-        nameLabel.textColor = isSelected ? .labelColor : .secondaryLabelColor
+        nameLabel.font = NSFont.systemFont(ofSize: 12)
         nameLabel.alignment = .center
-        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let layoutMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+        layoutMenu.controlSize = .small
+        layoutMenu.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        layoutMenu.addItems(withTitles: ScreenLayoutPreset.allCases.map(\.displayName))
+        if let index = ScreenLayoutPreset.allCases.firstIndex(of: screen.layout) {
+            layoutMenu.selectItem(at: index)
+        }
+        layoutMenu.target = self
+        layoutMenu.action = #selector(layoutMenuChanged(_:))
+        layoutMenu.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(wireframe)
         addSubview(nameLabel)
+        addSubview(layoutMenu)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: max(wireframeSize.width, 70)),
+            // The tile is as wide as its widest part, so a small screen's name is not cut off.
+            widthAnchor.constraint(greaterThanOrEqualToConstant: wireframeSize.width),
+            widthAnchor.constraint(greaterThanOrEqualTo: nameLabel.widthAnchor),
+            widthAnchor.constraint(greaterThanOrEqualTo: layoutMenu.widthAnchor),
+            widthAnchor.constraint(lessThanOrEqualToConstant: max(wireframeSize.width, 190)),
+
             wireframe.topAnchor.constraint(equalTo: topAnchor),
             wireframe.centerXAnchor.constraint(equalTo: centerXAnchor),
             wireframe.widthAnchor.constraint(equalToConstant: wireframeSize.width),
             wireframe.heightAnchor.constraint(equalToConstant: wireframeSize.height),
-            nameLabel.topAnchor.constraint(equalTo: wireframe.bottomAnchor, constant: 6),
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            nameLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            nameLabel.topAnchor.constraint(equalTo: wireframe.bottomAnchor, constant: 8),
+            nameLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+
+            layoutMenu.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 5),
+            layoutMenu.centerXAnchor.constraint(equalTo: centerXAnchor),
+            layoutMenu.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    @objc private func layoutMenuChanged(_ sender: NSPopUpButton) {
+        let presets = ScreenLayoutPreset.allCases
+        guard presets.indices.contains(sender.indexOfSelectedItem) else { return }
+        onSelectLayout(presets[sender.indexOfSelectedItem])
     }
 }

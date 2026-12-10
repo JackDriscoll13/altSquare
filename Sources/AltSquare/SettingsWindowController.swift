@@ -22,11 +22,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private var setupListStack: NSStackView?
     private var screenTilesStack: NSStackView?
-    private var layoutHeaderLabel: NSTextField?
     private var setupNoteLabel: NSTextField?
-    private var layoutChoices: [ScreenLayoutPreset: NSButton] = [:]
     private var selectedSetupKey: String?
-    private var selectedScreenID: String?
     private var screenObserver: NSObjectProtocol?
 
     private var recorderButtons: [SnapAction: NSButton] = [:]
@@ -39,7 +36,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
 
     private static let windowWidth: CGFloat = 640
-    private static let layoutsHeight: CGFloat = 470
+    private static let layoutsHeight: CGFloat = 400
     private static let setupListWidth: CGFloat = 170
     private static let maxTileHeight: CGFloat = 120
     private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
@@ -185,11 +182,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
         divider.translatesAutoresizingMaskIntoConstraints = false
 
-        // Right: the selected setup's screens, then the layout choices for the selected screen.
+        // Right: the selected setup's screens, each with its own layout menu.
         let tiles = NSStackView()
         tiles.orientation = .horizontal
         tiles.alignment = .bottom
-        tiles.spacing = 14
+        tiles.spacing = 22
         screenTilesStack = tiles
 
         let tilesRow = NSView()
@@ -199,32 +196,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             tiles.centerXAnchor.constraint(equalTo: tilesRow.centerXAnchor),
             tiles.bottomAnchor.constraint(equalTo: tilesRow.bottomAnchor),
-            tilesRow.heightAnchor.constraint(equalToConstant: Self.maxTileHeight + 24),
+            tilesRow.heightAnchor.constraint(equalToConstant: Self.maxTileHeight + 60),
         ])
-
-        let layoutHeader = makeSectionHeader("LAYOUT")
-        layoutHeaderLabel = layoutHeader
-
-        // A plain list: the picture of each layout lives only in the screen tiles above.
-        let choiceList = NSStackView()
-        choiceList.orientation = .vertical
-        choiceList.alignment = .leading
-        choiceList.spacing = 7
-        for (index, preset) in ScreenLayoutPreset.allCases.enumerated() {
-            let button = NSButton(radioButtonWithTitle: "", target: self, action: #selector(layoutChoiceClicked(_:)))
-            let title = NSMutableAttributedString(
-                string: preset.displayName,
-                attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
-            )
-            title.append(NSAttributedString(
-                string: "   \(preset.ratioDescription)",
-                attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor]
-            ))
-            button.attributedTitle = title
-            button.tag = index
-            layoutChoices[preset] = button
-            choiceList.addArrangedSubview(button)
-        }
 
         let note = NSTextField(wrappingLabelWithString: "")
         note.font = NSFont.systemFont(ofSize: 11.5)
@@ -232,12 +205,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         note.preferredMaxLayoutWidth = Self.detailWidth
         setupNoteLabel = note
 
-        let detail = NSStackView(views: [tilesRow, layoutHeader, choiceList, note])
+        note.alignment = .center
+
+        let detail = NSStackView(views: [tilesRow, note])
         detail.orientation = .vertical
-        detail.alignment = .leading
-        detail.spacing = 10
-        detail.setCustomSpacing(16, after: tilesRow)
-        detail.setCustomSpacing(14, after: choiceList)
+        detail.alignment = .centerX
+        detail.spacing = 22
         detail.translatesAutoresizingMaskIntoConstraints = false
         tilesRow.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true
 
@@ -481,9 +454,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             selectedSetupKey = bindings.currentSetupKey ?? setups.first?.key
         }
         let setup = setups.first { $0.key == selectedSetupKey }
-        if let setup, !setup.screens.contains(where: { $0.id == selectedScreenID }) {
-            selectedScreenID = setup.screens.first?.id
-        }
 
         if let list = setupListStack {
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -496,7 +466,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 )
                 row.onClick = { [weak self] in
                     self?.selectedSetupKey = key
-                    self?.selectedScreenID = nil
                     self?.refreshUI()
                 }
                 list.addArrangedSubview(row)
@@ -508,43 +477,40 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let tiles = screenTilesStack {
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let screens = setup?.screens ?? []
-            // One scale for every screen, so tiles keep their real relative sizes.
+            // One scale for every screen, so tiles keep their real relative sizes. Narrow screens still
+            // need room for their name and menu, so width is budgeted per tile, not per outline.
             let sizes = screens.map(\.drawingSize)
-            let totalWidth = sizes.reduce(0) { $0 + $1.width }
             let tallest = sizes.map(\.height).max() ?? 1
+            let minimumTileWidth: CGFloat = 130
             let availableWidth = Self.detailWidth - CGFloat(max(0, screens.count - 1)) * tiles.spacing
-            let scale = min(availableWidth / max(totalWidth, 1), Self.maxTileHeight / max(tallest, 1))
+            var scale = Self.maxTileHeight / max(tallest, 1)
+            func neededWidth(_ scale: CGFloat) -> CGFloat {
+                sizes.reduce(0) { $0 + max($1.width * scale, minimumTileWidth) }
+            }
+            while neededWidth(scale) > availableWidth, scale > 0.005 {
+                scale *= 0.95
+            }
+
             var nextNumber = 1
             for screen in screens {
-                let isSelected = screen.id == selectedScreenID
+                let screenID = screen.id
+                let setupKey = setup?.key
                 let tile = ScreenTileView(
                     screen: screen,
                     startingZoneNumber: nextNumber,
-                    isSelected: isSelected,
                     wireframeSize: CGSize(
                         width: (screen.drawingSize.width * scale).rounded(),
                         height: (screen.drawingSize.height * scale).rounded()
-                    )
+                    ),
+                    onSelectLayout: { [weak self] preset in
+                        guard let self, let setupKey else { return }
+                        self.shortcutStore.setScreenLayout(preset, forDisplayID: screenID, inSetupWithKey: setupKey)
+                        self.refreshUI()
+                    }
                 )
-                let screenID = screen.id
-                tile.onClick = { [weak self] in
-                    self?.selectedScreenID = screenID
-                    self?.refreshUI()
-                }
                 tiles.addArrangedSubview(tile)
                 nextNumber += screen.layout.zones.count
             }
-        }
-
-        let selectedScreen = setup?.screens.first { $0.id == selectedScreenID }
-        if let name = selectedScreen?.name, !name.isEmpty {
-            layoutHeaderLabel?.stringValue = "LAYOUT FOR \(name.uppercased())"
-        } else {
-            layoutHeaderLabel?.stringValue = "LAYOUT"
-        }
-        for (preset, button) in layoutChoices {
-            button.state = (selectedScreen?.layout == preset) ? .on : .off
-            button.isEnabled = selectedScreen != nil
         }
 
         if setup == nil {
@@ -643,16 +609,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     @objc private func tabChanged(_ sender: NSSegmentedControl) {
         let tab = Tab(rawValue: sender.selectedSegment) ?? .layouts
         selectTab(tab, animated: true)
-    }
-
-    @objc private func layoutChoiceClicked(_ sender: NSButton) {
-        let presets = ScreenLayoutPreset.allCases
-        guard presets.indices.contains(sender.tag),
-              let setupKey = selectedSetupKey,
-              let screenID = selectedScreenID
-        else { return }
-        shortcutStore.setScreenLayout(presets[sender.tag], forDisplayID: screenID, inSetupWithKey: setupKey)
-        refreshUI()
     }
 
     @objc private func recorderButtonClicked(_ sender: NSButton) {
