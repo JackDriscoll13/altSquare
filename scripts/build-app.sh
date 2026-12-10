@@ -11,7 +11,9 @@ APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
 # so macOS preserves Accessibility & Screen Recording permissions across rebuilds.
 if [[ -n "${ALT_SQUARE_SIGN_IDENTITY:-}" ]]; then
     SIGN_IDENTITY="${ALT_SQUARE_SIGN_IDENTITY}"
-elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"AltSquare Dev"'; then
+elif security find-identity -p codesigning 2>/dev/null | grep -q '"AltSquare Dev"'; then
+    # No `-v`: a self-signed cert is listed as "not trusted" yet still signs fine, and macOS
+    # privacy grants only need the same certificate on every build, not a trusted one.
     SIGN_IDENTITY="AltSquare Dev"
 else
     SIGN_IDENTITY="-"
