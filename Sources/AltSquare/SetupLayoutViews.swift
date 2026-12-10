@@ -203,6 +203,8 @@ final class SetupListRowView: ClickableView {
 @MainActor
 final class RenamableLabel: NSTextField, NSTextFieldDelegate {
     var onRename: ((String) -> Void)?
+    /// When false, double-clicking does nothing (used for built-in layouts, whose names are fixed).
+    var allowsRenaming = true
     private var nameBeforeEditing = ""
 
     override init(frame frameRect: NSRect) {
@@ -223,7 +225,7 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard event.clickCount == 2 else {
+        guard event.clickCount == 2, allowsRenaming else {
             super.mouseDown(with: event)
             return
         }
@@ -232,7 +234,7 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
 
     /// Switches the label into edit mode with its text selected.
     func beginRenaming() {
-        guard !isEditable else { return }
+        guard !isEditable, allowsRenaming else { return }
         nameBeforeEditing = stringValue
         isEditable = true
         isSelectable = true
@@ -275,7 +277,7 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
 /// One screen of a setup: its outline drawn to scale, its name, and a menu to choose its layout.
 @MainActor
 final class ScreenTileView: NSView {
-    private let onLayoutAction: (LayoutMenuAction) -> Void
+    private let onSelectLayout: (ScreenLayout) -> Void
     private let layoutMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     private var layoutMenuItems: LayoutMenuItems?
     private var currentLayoutItem: NSMenuItem?
@@ -289,10 +291,10 @@ final class ScreenTileView: NSView {
         displayName: String,
         startingZoneNumber: Int,
         wireframeSize: CGSize,
-        onLayoutAction: @escaping (LayoutMenuAction) -> Void,
+        onSelectLayout: @escaping (ScreenLayout) -> Void,
         onRename: @escaping (String) -> Void
     ) {
-        self.onLayoutAction = onLayoutAction
+        self.onSelectLayout = onSelectLayout
         self.onRename = onRename
         super.init(frame: .zero)
 
@@ -311,15 +313,8 @@ final class ScreenTileView: NSView {
 
         layoutMenu.controlSize = .small
         layoutMenu.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        // The menu's items carry their own actions; the pop-up only shows which layout is in use.
-        let items = LayoutMenuItems { [weak self] action in
-            guard let self else { return }
-            self.onLayoutAction(action)
-            // New, Rename and Delete are not layouts: if nothing changed (say the dialog was
-            // cancelled) the pop-up must go back to showing the layout in use.
-            if let currentLayoutItem = self.currentLayoutItem {
-                self.layoutMenu.select(currentLayoutItem)
-            }
+        let items = LayoutMenuItems { [weak self] layout in
+            self?.onSelectLayout(layout)
         }
         layoutMenuItems = items
         if let menu = layoutMenu.menu {
@@ -379,6 +374,139 @@ final class ScreenTileView: NSView {
 
     @objc private func resetNameFromMenu() {
         onRename("")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+}
+
+/// One row in the layouts list: a checkbox for whether the layout is offered in the layout menus,
+/// then its name. Saved layouts can be renamed (double-click or right-click) and deleted.
+@MainActor
+final class LayoutListRowView: ClickableView {
+    static let rowHeight: CGFloat = 26
+
+    var onToggleShown: ((Bool) -> Void)?
+    var onRename: ((String) -> Void)?
+    var onDelete: (() -> Void)?
+
+    private let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let titleLabel = RenamableLabel(frame: .zero)
+    private var isBuiltIn = true
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+
+        checkbox.controlSize = .small
+        checkbox.target = self
+        checkbox.action = #selector(checkboxChanged)
+        checkbox.toolTip = "Show in layout menus"
+        checkbox.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.onRename = { [weak self] name in self?.onRename?(name) }
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(checkbox)
+        addSubview(titleLabel)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.rowHeight),
+
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 4),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func configure(name: String, isShown: Bool, isSelected: Bool, isBuiltIn: Bool) {
+        self.isBuiltIn = isBuiltIn
+        if titleLabel.stringValue != name {
+            titleLabel.stringValue = name
+        }
+        titleLabel.allowsRenaming = !isBuiltIn
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: isSelected ? .medium : .regular)
+        titleLabel.textColor = isShown ? .labelColor : .secondaryLabelColor
+        checkbox.state = isShown ? .on : .off
+        layer?.backgroundColor = isSelected
+            ? NSColor.labelColor.withAlphaComponent(0.10).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    func beginRenaming() {
+        titleLabel.beginRenaming()
+    }
+
+    @objc private func checkboxChanged() {
+        onToggleShown?(checkbox.state == .on)
+    }
+
+    /// Right-click on a saved layout: rename or delete. Built-in layouts have no menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard !isBuiltIn else { return nil }
+        let contextMenu = NSMenu()
+        let renameItem = NSMenuItem(title: "Rename…", action: #selector(renameFromMenu), keyEquivalent: "")
+        renameItem.target = self
+        contextMenu.addItem(renameItem)
+        contextMenu.addItem(.separator())
+        let deleteItem = NSMenuItem(title: "Delete Layout", action: #selector(deleteFromMenu), keyEquivalent: "")
+        deleteItem.target = self
+        contextMenu.addItem(deleteItem)
+        return contextMenu
+    }
+
+    @objc private func renameFromMenu() {
+        titleLabel.beginRenaming()
+    }
+
+    @objc private func deleteFromMenu() {
+        onDelete?()
+    }
+}
+
+/// The layout picked in the layouts list, drawn large with its name underneath.
+@MainActor
+final class LayoutDetailView: NSView {
+    init(layout: ScreenLayout, wireframeSize: CGSize) {
+        super.init(frame: .zero)
+
+        let wireframe = LayoutWireframeView(layout: layout, startingZoneNumber: 1)
+        wireframe.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLabel = NSTextField(labelWithString: layout.displayName)
+        nameLabel.font = NSFont.systemFont(ofSize: 12)
+        nameLabel.alignment = .center
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(wireframe)
+        addSubview(nameLabel)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: wireframeSize.width),
+
+            wireframe.topAnchor.constraint(equalTo: topAnchor),
+            wireframe.centerXAnchor.constraint(equalTo: centerXAnchor),
+            wireframe.widthAnchor.constraint(equalToConstant: wireframeSize.width),
+            wireframe.heightAnchor.constraint(equalToConstant: wireframeSize.height),
+
+            nameLabel.topAnchor.constraint(equalTo: wireframe.bottomAnchor, constant: 8),
+            nameLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            nameLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            nameLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
     }
 
     @available(*, unavailable)

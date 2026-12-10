@@ -96,6 +96,13 @@ final class ShortcutStore {
         save()
     }
 
+    func setLayoutHidden(_ hidden: Bool, withID id: String) {
+        let updated = bindings.settingLayout(withID: id, hidden: hidden)
+        guard updated != bindings else { return }
+        bindings = updated
+        save()
+    }
+
     /// Deletes a saved layout; screens using it go back to Halves.
     func deleteSavedLayout(withID id: String) {
         let updated = bindings.deletingSavedLayout(withID: id)

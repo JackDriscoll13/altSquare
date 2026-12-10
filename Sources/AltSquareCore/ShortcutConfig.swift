@@ -243,6 +243,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var screenNicknames: [String: String]
     /// Layouts the user made, listed after the built-in ones.
     public var savedLayouts: [ScreenLayout]
+    /// Layouts, built in or saved, the user chose to leave out of the layout menus.
+    public var hiddenLayoutIDs: Set<String>
 
     /// Layout given to a screen that has never been seen in any setup, or whose layout no longer exists.
     public static let defaultScreenLayout: ScreenLayout = .halves
@@ -254,7 +256,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         setups: [ScreenSetup] = [],
         currentSetupKey: String? = nil,
         screenNicknames: [String: String] = [:],
-        savedLayouts: [ScreenLayout] = []
+        savedLayouts: [ScreenLayout] = [],
+        hiddenLayoutIDs: Set<String> = []
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
@@ -263,6 +266,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         self.currentSetupKey = currentSetupKey
         self.screenNicknames = screenNicknames
         self.savedLayouts = savedLayouts
+        self.hiddenLayoutIDs = hiddenLayoutIDs
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -273,6 +277,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         case currentSetupKey
         case screenNicknames
         case savedLayouts
+        case hiddenLayoutIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -286,6 +291,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         // A saved layout that reuses a built-in id, or has no zones, is ignored rather than trusted.
         savedLayouts = (try container.decodeIfPresent([ScreenLayout].self, forKey: .savedLayouts) ?? [])
             .filter { !$0.isBuiltIn && !$0.zones.isEmpty }
+        hiddenLayoutIDs = try container.decodeIfPresent(Set<String>.self, forKey: .hiddenLayoutIDs) ?? []
     }
 
     public static let defaults = ShortcutBindings(
@@ -365,6 +371,24 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         ScreenLayout.builtIns + savedLayouts
     }
 
+    /// The layouts to offer in a screen's layout menu: every layout that is not hidden, plus the one
+    /// the screen is using even if it is hidden, so the menu can always show the current choice.
+    public func menuLayouts(currentID: String) -> [ScreenLayout] {
+        allLayouts.filter { !hiddenLayoutIDs.contains($0.id) || $0.id == currentID }
+    }
+
+    /// Hides a layout from the layout menus, or shows it again. Screens already using it keep it.
+    public func settingLayout(withID id: String, hidden: Bool) -> ShortcutBindings {
+        guard allLayouts.contains(where: { $0.id == id }) else { return self }
+        var copy = self
+        if hidden {
+            copy.hiddenLayoutIDs.insert(id)
+        } else {
+            copy.hiddenLayoutIDs.remove(id)
+        }
+        return copy
+    }
+
     /// Looks a layout up by id. An id that no longer exists gives `defaultScreenLayout`.
     public func layout(withID id: String) -> ScreenLayout {
         ScreenLayout.builtIn(withID: id)
@@ -418,6 +442,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         guard savedLayouts.contains(where: { $0.id == id }) else { return self }
         var copy = self
         copy.savedLayouts.removeAll { $0.id == id }
+        copy.hiddenLayoutIDs.remove(id)
         for setupIndex in copy.setups.indices {
             for screenIndex in copy.setups[setupIndex].screens.indices
             where copy.setups[setupIndex].screens[screenIndex].layoutID == id {

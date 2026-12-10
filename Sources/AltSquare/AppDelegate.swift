@@ -134,11 +134,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
             let submenu = NSMenu()
             let displayID = display.id
-            let items = LayoutMenuItems { [weak self] action in
-                guard let self else { return }
-                LayoutActions.perform(action, displayID: displayID, setupKey: nil, store: self.shortcutStore)
+            let items = LayoutMenuItems { [weak self] layout in
+                self?.shortcutStore.setScreenLayout(layout, forDisplayID: displayID)
             }
-            items.fill(submenu, layouts: bindings.allLayouts, current: assigned, showsThumbnails: true, checksCurrent: true)
+            items.fill(
+                submenu,
+                layouts: bindings.menuLayouts(currentID: assigned.id),
+                current: assigned,
+                showsThumbnails: true,
+                checksCurrent: true
+            )
             layoutMenuItems.append(items)
             item.submenu = submenu
             menu.addItem(item)

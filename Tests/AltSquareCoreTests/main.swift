@@ -589,6 +589,40 @@ run("Saved layouts can be added as a copy, renamed and deleted; deleting sends s
     expectEqual(cfg.deletingSavedLayout(withID: "halves"), cfg, "built-ins cannot be deleted")
 }
 
+run("Layouts can be hidden from the menus; a screen's current layout is always listed") {
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Display")
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [laptop])
+    let added = cfg.addingSavedLayout(named: "Coding", copying: .thirds, id: "custom-a")
+    cfg = added.bindings
+    expectEqual(cfg.menuLayouts(currentID: "halves").map(\.id), cfg.allLayouts.map(\.id), "nothing hidden at first")
+
+    cfg = cfg.settingLayout(withID: "quadrants", hidden: true)
+    cfg = cfg.settingLayout(withID: "twoThirdsRight", hidden: true)
+    cfg = cfg.settingLayout(withID: "custom-a", hidden: true)
+    expectEqual(cfg.menuLayouts(currentID: "halves").map(\.id), ["fullscreen", "halves", "twoThirdsLeft", "thirds"])
+    expectEqual(cfg.allLayouts.count, 7, "hidden layouts still exist")
+
+    // A hidden layout a screen is using stays in that screen's menu and keeps working
+    cfg = cfg.settingScreenLayout(.quadrants, forDisplayID: "laptop")
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .quadrants)
+    expectEqual(cfg.menuLayouts(currentID: "quadrants").map(\.id), ["fullscreen", "halves", "twoThirdsLeft", "thirds", "quadrants"])
+
+    // Showing again, unknown ids, round trip, and deleting a hidden saved layout
+    cfg = cfg.settingLayout(withID: "twoThirdsRight", hidden: false)
+    expectEqual(cfg.hiddenLayoutIDs, ["quadrants", "custom-a"])
+    expectEqual(cfg.settingLayout(withID: "nope", hidden: true), cfg)
+    let loaded = try! JSONDecoder().decode(ShortcutBindings.self, from: try! JSONEncoder().encode(cfg))
+    expectEqual(loaded, cfg)
+    cfg = cfg.deletingSavedLayout(withID: "custom-a")
+    expectEqual(cfg.hiddenLayoutIDs, ["quadrants"])
+
+    // Hiding everything leaves only the layout in use
+    for layout in cfg.allLayouts {
+        cfg = cfg.settingLayout(withID: layout.id, hidden: true)
+    }
+    expectEqual(cfg.menuLayouts(currentID: "quadrants").map(\.id), ["quadrants"])
+}
+
 run("Screen nicknames replace system names everywhere, follow the screen across setups, and can be cleared") {
     let laptop = ConnectedScreen(id: "laptop", name: "Built-in Retina Display")
     let monitor = ConnectedScreen(id: "monitor", name: "LS32FG51x")

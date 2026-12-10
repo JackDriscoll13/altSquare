@@ -23,10 +23,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var setupListStack: NSStackView?
     private var screenTilesStack: NSStackView?
     private var setupRows: [(key: String, row: SetupListRowView)] = []
-    private var renderedSetup: ScreenSetup?
-    private var renderedNicknames: [String: String] = [:]
-    private var renderedSavedLayouts: [ScreenLayout] = []
+    private var layoutListStack: NSStackView?
+    private var layoutRows: [(id: String, row: LayoutListRowView)] = []
+    private var renderedDetail: DetailContent?
     private var selectedSetupKey: String?
+    /// Set while a layout, not a setup, is picked in the sidebar.
+    private var selectedLayoutID: String?
     private var screenObserver: NSObjectProtocol?
 
     private var recorderButtons: [SnapAction: NSButton] = [:]
@@ -39,11 +41,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
 
     private static let windowWidth: CGFloat = 800
-    private static let layoutsHeight: CGFloat = 420
+    private static let layoutsHeight: CGFloat = 520
     private static let setupListWidth: CGFloat = 270
     private static let maxTileHeight: CGFloat = 140
     private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
     private static let shortcutsHeight: CGFloat = 356
+
+    /// What the right-hand side is showing; it is rebuilt only when this changes.
+    private enum DetailContent: Equatable {
+        case setup(ScreenSetup?, nicknames: [String: String], layouts: [ScreenLayout], hidden: Set<String>)
+        case layout(ScreenLayout)
+    }
 
     init(
         shortcutStore: ShortcutStore,
@@ -62,6 +70,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self, self.window?.isVisible == true else { return }
                 self.selectedSetupKey = nil
+                self.selectedLayoutID = nil
                 self.refreshUI()
             }
         }
@@ -72,6 +81,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             buildWindow()
         }
         selectedSetupKey = nil
+        selectedLayoutID = nil
         selectTab(tab, animated: false)
         refreshUI()
         window?.center()
@@ -176,12 +186,65 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         listStack.spacing = 2
         setupListStack = listStack
 
-        let sidebar = NSStackView(views: [setupsHeader, listStack])
+        // Below the setups: every layout, built in and saved, with a + to add one.
+        let layoutsHeader = makeSectionHeader("LAYOUTS")
+        let addButton = NSButton(
+            image: NSImage(systemSymbolName: "plus", accessibilityDescription: "New layout") ?? NSImage(),
+            target: self,
+            action: #selector(addLayout)
+        )
+        addButton.isBordered = false
+        addButton.controlSize = .small
+        addButton.contentTintColor = .secondaryLabelColor
+        addButton.toolTip = "New layout"
+        let headerSpacer = NSView()
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let layoutsHeaderRow = NSStackView(views: [layoutsHeader, headerSpacer, addButton])
+        layoutsHeaderRow.orientation = .horizontal
+        layoutsHeaderRow.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
+
+        let layoutStack = NSStackView()
+        layoutStack.orientation = .vertical
+        layoutStack.alignment = .leading
+        layoutStack.spacing = 2
+        layoutStack.translatesAutoresizingMaskIntoConstraints = false
+        layoutListStack = layoutStack
+
+        // The layouts list scrolls, so any number of saved layouts fits in the fixed-height window.
+        let layoutsDocument = FlippedView()
+        layoutsDocument.translatesAutoresizingMaskIntoConstraints = false
+        layoutsDocument.addSubview(layoutStack)
+        let layoutsScroll = NSScrollView()
+        layoutsScroll.drawsBackground = false
+        layoutsScroll.borderType = .noBorder
+        layoutsScroll.hasVerticalScroller = true
+        layoutsScroll.autohidesScrollers = true
+        layoutsScroll.documentView = layoutsDocument
+        // The scroll view, not the setups list, takes up whatever height is left over.
+        layoutsScroll.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
+        layoutsScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        listStack.setHuggingPriority(.defaultHigh, for: .vertical)
+        NSLayoutConstraint.activate([
+            layoutStack.leadingAnchor.constraint(equalTo: layoutsDocument.leadingAnchor),
+            layoutStack.trailingAnchor.constraint(equalTo: layoutsDocument.trailingAnchor),
+            layoutStack.topAnchor.constraint(equalTo: layoutsDocument.topAnchor),
+            layoutStack.bottomAnchor.constraint(equalTo: layoutsDocument.bottomAnchor),
+
+            layoutsDocument.leadingAnchor.constraint(equalTo: layoutsScroll.contentView.leadingAnchor),
+            layoutsDocument.trailingAnchor.constraint(equalTo: layoutsScroll.contentView.trailingAnchor),
+            layoutsDocument.topAnchor.constraint(equalTo: layoutsScroll.contentView.topAnchor),
+            layoutsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: LayoutListRowView.rowHeight * 3),
+        ])
+
+        let sidebar = NSStackView(views: [setupsHeader, listStack, layoutsHeaderRow, layoutsScroll])
         sidebar.orientation = .vertical
         sidebar.alignment = .leading
         sidebar.spacing = 6
+        sidebar.setCustomSpacing(16, after: listStack)
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         listStack.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
+        layoutsHeaderRow.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
+        layoutsScroll.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
 
         // A plain view, not a separator NSBox: the box's 1pt intrinsic height would collapse the window.
         let divider = NSView()
@@ -221,6 +284,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
             sidebar.widthAnchor.constraint(equalToConstant: Self.setupListWidth),
 
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 16),
@@ -453,6 +517,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             selectedSetupKey = bindings.currentSetupKey ?? setups.first?.key
         }
         let setup = setups.first { $0.key == selectedSetupKey }
+        let layouts = bindings.allLayouts
+        let shownLayout = layouts.first { $0.id == selectedLayoutID }
+        selectedLayoutID = shownLayout?.id
 
         // Rows are rebuilt only when the set of setups changes; a click just restyles them in place.
         if let list = setupListStack {
@@ -462,8 +529,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     let key = item.key
                     let row = SetupListRowView()
                     row.onClick = { [weak self] in
-                        guard let self, self.selectedSetupKey != key else { return }
+                        guard let self, self.selectedSetupKey != key || self.selectedLayoutID != nil else { return }
                         self.selectedSetupKey = key
+                        self.selectedLayoutID = nil
                         self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
                     }
                     row.onRename = { [weak self] name in
@@ -486,20 +554,69 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     title: bindings.displayName(for: item),
                     automaticName: bindings.automaticName(for: item),
                     isConnected: item.key == bindings.currentSetupKey,
-                    isSelected: item.key == selectedSetupKey
+                    isSelected: item.key == selectedSetupKey && shownLayout == nil
+                )
+            }
+        }
+
+        // Same for the layouts list: rebuilt when layouts are added or removed, restyled otherwise.
+        if let list = layoutListStack {
+            if layoutRows.map(\.id) != layouts.map(\.id) {
+                list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                layoutRows = layouts.map { item in
+                    let id = item.id
+                    let row = LayoutListRowView()
+                    row.onClick = { [weak self] in
+                        guard let self, self.selectedLayoutID != id else { return }
+                        self.selectedLayoutID = id
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                    row.onToggleShown = { [weak self] isShown in
+                        guard let self else { return }
+                        self.shortcutStore.setLayoutHidden(!isShown, withID: id)
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                    row.onRename = { [weak self] name in
+                        guard let self else { return }
+                        self.shortcutStore.renameSavedLayout(withID: id, to: name)
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                    row.onDelete = { [weak self] in
+                        self?.deleteLayout(withID: id)
+                    }
+                    list.addArrangedSubview(row)
+                    row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+                    return (id: id, row: row)
+                }
+            }
+            for (item, entry) in zip(layouts, layoutRows) {
+                entry.row.configure(
+                    name: item.displayName,
+                    isShown: !bindings.hiddenLayoutIDs.contains(item.id),
+                    isSelected: item.id == selectedLayoutID,
+                    isBuiltIn: item.isBuiltIn
                 )
             }
         }
 
         // Zones are numbered continuously across the setup's screens, left to right.
-        // The screen outlines are rebuilt only when the setup being shown actually changed.
-        if let tiles = screenTilesStack,
-           setup != renderedSetup || bindings.screenNicknames != renderedNicknames
-            || bindings.savedLayouts != renderedSavedLayouts {
-            renderedSetup = setup
-            renderedNicknames = bindings.screenNicknames
-            renderedSavedLayouts = bindings.savedLayouts
+        // The right-hand side is rebuilt only when what it shows actually changed.
+        let detail: DetailContent = shownLayout.map { .layout($0) } ?? .setup(
+            setup,
+            nicknames: bindings.screenNicknames,
+            layouts: bindings.savedLayouts,
+            hidden: bindings.hiddenLayoutIDs
+        )
+        if let tiles = screenTilesStack, detail != renderedDetail {
+            renderedDetail = detail
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            if let shownLayout {
+                tiles.addArrangedSubview(LayoutDetailView(
+                    layout: shownLayout,
+                    wireframeSize: CGSize(width: Self.maxTileHeight * 1.6, height: Self.maxTileHeight)
+                ))
+                return
+            }
             let screens = setup?.screens ?? []
             // One scale for every screen, so tiles keep their real relative sizes. Narrow screens still
             // need room for their name and menu, so width is budgeted per tile, not per outline.
@@ -524,16 +641,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 let tile = ScreenTileView(
                     screen: screen,
                     layout: layout,
-                    layouts: bindings.allLayouts,
+                    layouts: bindings.menuLayouts(currentID: layout.id),
                     displayName: bindings.screenName(forID: screen.id, systemName: screen.name),
                     startingZoneNumber: nextNumber,
                     wireframeSize: CGSize(
                         width: (screen.drawingSize.width * scale).rounded(),
                         height: (screen.drawingSize.height * scale).rounded()
                     ),
-                    onLayoutAction: { [weak self] action in
+                    onSelectLayout: { [weak self] layout in
                         guard let self, let setupKey else { return }
-                        LayoutActions.perform(action, displayID: screenID, setupKey: setupKey, store: self.shortcutStore)
+                        self.shortcutStore.setScreenLayout(layout, forDisplayID: screenID, inSetupWithKey: setupKey)
                         self.refreshUI()
                     },
                     onRename: { [weak self] newName in
@@ -546,6 +663,39 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 nextNumber += layout.zones.count
             }
         }
+    }
+
+    /// Adds a layout that starts as a copy of the one picked in the list (Halves when a setup is
+    /// picked), selects it, and puts its name into edit mode.
+    @objc private func addLayout() {
+        let bindings = shortcutStore.bindings
+        let source = bindings.allLayouts.first { $0.id == selectedLayoutID } ?? ShortcutBindings.defaultScreenLayout
+        let layout = shortcutStore.addSavedLayout(named: "", copying: source)
+        selectedLayoutID = layout.id
+        refreshLayoutsTab(bindings: shortcutStore.bindings)
+        if let row = layoutRows.first(where: { $0.id == layout.id })?.row {
+            window?.layoutIfNeeded()
+            row.scrollToVisible(row.bounds)
+            row.beginRenaming()
+        }
+    }
+
+    /// Deletes a saved layout, asking first only when screens are using it.
+    private func deleteLayout(withID id: String) {
+        let bindings = shortcutStore.bindings
+        let count = bindings.screenCount(usingLayoutWithID: id)
+        if count > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Delete “\(bindings.layout(withID: id).displayName)”?"
+            alert.informativeText = count == 1
+                ? "The screen using it goes back to Halves."
+                : "The \(count) screens using it go back to Halves."
+            alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        shortcutStore.deleteSavedLayout(withID: id)
+        refreshLayoutsTab(bindings: shortcutStore.bindings)
     }
 
     private func refreshUI() {

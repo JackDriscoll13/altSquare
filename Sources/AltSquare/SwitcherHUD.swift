@@ -1271,7 +1271,7 @@ private func makeSlotBadge(slot: WindowSlot) -> NSView {
 }
 
 /// Top-down flipped document view so `NSScrollView` anchors rows at the top of the HUD.
-private final class FlippedView: NSView {
+final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
