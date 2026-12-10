@@ -437,6 +437,14 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Replaces a saved layout's zones (after editing). Built-in layouts and empty zone lists are left alone.
+    public func settingZones(_ zones: [LayoutZone], forSavedLayoutWithID id: String) -> ShortcutBindings {
+        guard !zones.isEmpty, let index = savedLayouts.firstIndex(where: { $0.id == id }) else { return self }
+        var copy = self
+        copy.savedLayouts[index].zones = zones
+        return copy
+    }
+
     /// Deletes a saved layout. Screens using it, in any setup, go back to `defaultScreenLayout`.
     public func deletingSavedLayout(withID id: String) -> ShortcutBindings {
         guard savedLayouts.contains(where: { $0.id == id }) else { return self }

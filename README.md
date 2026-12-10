@@ -26,7 +26,7 @@ To see console logs directly in your terminal while testing:
 ## Zones, Layouts & Setups
 
 - **Zone**: one rectangle on a screen that a window can fill. Zones are numbered `1–9`, left to right across all connected screens.
-- **Layout**: how one screen is cut into zones. There are six: **Fullscreen**, **Halves** (the default), **Two-Thirds Left**, **Two-Thirds Right**, **Thirds**, and **Quadrants**.
+- **Layout**: how one screen is cut into zones. Six are built in: **Fullscreen**, **Halves** (the default), **Two-Thirds Left**, **Two-Thirds Right**, **Thirds**, and **Quadrants**. You can also save your own.
 - **Setup**: the combination of screens connected right now, each with its own layout. altSquare remembers your layouts separately for every setup, so a laptop can use Halves on its own and Fullscreen when docked.
 
 You never create a setup. Pick a layout for a screen and it is saved for whatever is plugged in; connect or disconnect a screen and altSquare switches to that setup's layouts. The first time a new combination appears, each screen starts on the layout it last had (or Halves if it is new).
@@ -37,6 +37,18 @@ For example, with a laptop on Fullscreen and an external monitor on Halves, `1` 
 
 - **Menu bar icon**: lists the connected screens with their current layout. Open a screen's submenu to pick another.
 - **Settings… → Screen Layouts**: shows every remembered setup, including ones that are not connected. Select a setup to see its screens drawn to scale with their zone numbers, and use the menu under each screen to change its layout.
+
+**Your own layouts**
+
+**Settings… → Screen Layouts** lists every layout under **LAYOUTS**. Press **+** to save a new one; it starts as a copy of the layout picked in the list (Halves otherwise). Click a saved layout to edit it on the large outline:
+
+- Drag a line between two columns to resize them. Lines land on whole percents and on exact thirds.
+- **Add Column** cuts the selected column in two (the widest if none is selected); **Remove Column** gives a column's width to its neighbour.
+- **Split Top/Bottom** cuts the selected column into a top and a bottom zone, and that line can be dragged too.
+
+Zones always fill the screen with no gaps, and are numbered across the top row, then the bottom zones. A layout has at most nine zones, one per number key. Editing a layout changes it on every screen that uses it. Double-click a saved layout's name to rename it; right-click to delete it (screens using it go back to Halves).
+
+Untick a layout, built in or your own, to leave it out of the layout menus. A screen already using it keeps it.
 
 **Renaming a screen**
 

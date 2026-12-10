@@ -623,6 +623,128 @@ run("Layouts can be hidden from the menus; a screen's current layout is always l
     expectEqual(cfg.menuLayouts(currentID: "quadrants").map(\.id), ["quadrants"])
 }
 
+run("Column editing: 25/50/25 from Halves, zones always tile, reading-order numbers, nine-zone cap") {
+    func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.000001 }
+    /// Zones fill the unit square exactly: areas add up to 1 and no two zones overlap.
+    func tiles(_ zones: [LayoutZone]) -> Bool {
+        let rects = zones.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        guard near(rects.reduce(0) { $0 + $1.width * $1.height }, 1) else { return false }
+        for (i, a) in rects.enumerated() {
+            guard a.minX > -0.000001, a.minY > -0.000001, a.maxX < 1.000001, a.maxY < 1.000001 else { return false }
+            for b in rects[(i + 1)...] {
+                let overlap = a.intersection(b)
+                if !overlap.isNull, overlap.width > 0.000001, overlap.height > 0.000001 { return false }
+            }
+        }
+        return true
+    }
+
+    // Every built-in reads as columns and comes back with the same geometry in the same order
+    for layout in ScreenLayout.builtIns {
+        guard let columns = ColumnLayout(zones: layout.zones) else {
+            expectEqual(layout.id, "", "built-in is not columns")
+            continue
+        }
+        let rebuilt = columns.zones
+        expectEqual(rebuilt.count, layout.zones.count, layout.id)
+        for (a, b) in zip(rebuilt, layout.zones) {
+            expectEqual(near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height), true, "\(layout.id) zone \(b.index)")
+        }
+        expectEqual(rebuilt.map(\.index), Array(0..<rebuilt.count))
+    }
+    expectEqual(ColumnLayout(zones: ScreenLayout.quadrants.zones)?.columns.map(\.split), [0.5, 0.5])
+
+    // Zones that are not columns are refused
+    let overlapping = [
+        LayoutZone(id: "a", index: 0, displayName: "", symbolName: "", x: 0, y: 0, width: 0.6, height: 1),
+        LayoutZone(id: "b", index: 1, displayName: "", symbolName: "", x: 0.5, y: 0, width: 0.5, height: 1),
+    ]
+    expectEqual(ColumnLayout(zones: overlapping) == nil, true)
+    expectEqual(ColumnLayout(zones: Array(ScreenLayout.thirds.zones.prefix(2))) == nil, true, "a gap on the right")
+    expectEqual(ColumnLayout(zones: []) == nil, true)
+
+    // 25/50/25 starting from Halves: cut the left column in two, then drag the second line
+    var layout = ColumnLayout(zones: ScreenLayout.halves.zones)!
+    expectEqual(layout.divideColumn(0), true)
+    expectEqual(layout.columns.map(\.width), [0.25, 0.25, 0.5])
+    layout.moveDivider(1, to: 0.752)
+    expectEqual(layout.columns.map(\.width), [0.25, 0.5, 0.25], "snaps to whole percents")
+    expectEqual(layout.zones.map(\.x), [0, 0.25, 0.75])
+    expectEqual(layout.zones.map(\.displayName), ["Column 1", "Column 2", "Column 3"])
+    expectEqual(tiles(layout.zones), true)
+    let frames = layout.zones.map { $0.frame(in: CGRect(x: 0, y: 25, width: 1512, height: 957)) }
+    expectEqual(frames.map(\.minX), [0, 378, 1134])
+    expectEqual(frames.map(\.maxX), [378, 1134, 1512], "flush, no gaps")
+
+    // Lines stop a tenth short of their neighbours and snap to exact thirds
+    layout.moveDivider(0, to: -1)
+    expectEqual(near(layout.columns[0].width, 0.1), true)
+    layout.moveDivider(0, to: 5)
+    expectEqual(near(layout.columns[0].width, 0.65) && near(layout.columns[1].width, 0.1), true)
+    layout.moveDivider(0, to: 0.335)
+    expectEqual(layout.edges[1], CGFloat(1) / 3)
+    expectEqual(tiles(layout.zones), true)
+    let before = layout
+    layout.moveDivider(2, to: 0.5)
+    layout.moveDivider(-1, to: 0.5)
+    expectEqual(layout, before, "no such line")
+
+    // Splitting a column: numbers run across the top row, then the bottom zones
+    layout = ColumnLayout(zones: ScreenLayout.thirds.zones)!
+    expectEqual(layout.toggleSplit(inColumn: 1), true)
+    layout.moveSplit(inColumn: 1, to: 0.7)
+    expectEqual(layout.zoneCount, 4)
+    expectEqual(layout.zones.map(\.displayName), ["Column 1", "Column 2 Top", "Column 3", "Column 2 Bottom"])
+    expectEqual(layout.zones.map(\.height), [1, 0.7, 1, CGFloat(1) - 0.7])
+    expectEqual(tiles(layout.zones), true)
+    layout.moveSplit(inColumn: 1, to: 0.99)
+    expectEqual(layout.columns[1].split, 0.9)
+    layout.moveSplit(inColumn: 0, to: 0.3)
+    expectEqual(layout.columns[0].split, nil, "an unsplit column has no line to move")
+    expectEqual(ColumnLayout(zones: layout.zones), layout, "survives being saved as zones")
+    expectEqual(layout.columnIndex(atX: 0.1), 0)
+    expectEqual(layout.columnIndex(atX: 0.5), 1)
+    expectEqual(layout.columnIndex(atX: 0.999), 2)
+
+    // Removing a column hands its width to the left neighbour (the first hands it right)
+    expectEqual(layout.removeColumn(1), true)
+    expectEqual(layout.columns.count, 2)
+    expectEqual(near(layout.columns[0].width, 2.0 / 3.0), true)
+    expectEqual(layout.removeColumn(0), true)
+    expectEqual(layout.columns.map(\.width), [1])
+    expectEqual(layout.zones.map(\.displayName), ["Whole Screen"])
+    expectEqual(layout.removeColumn(0), false, "the last column stays")
+    expectEqual(layout.toggleSplit(inColumn: 0), true)
+    expectEqual(layout.toggleSplit(inColumn: 0), true)
+    expectEqual(layout.zoneCount, 1)
+
+    // Never more than nine zones, never a column under a tenth
+    layout = ColumnLayout(zones: ScreenLayout.quadrants.zones)!
+    while layout.divideColumn(layout.widestColumnIndex) {}
+    expectEqual(layout.zoneCount, 9)
+    expectEqual(layout.canToggleSplit(inColumn: 3), false, "splitting would make ten")
+    expectEqual(layout.canToggleSplit(inColumn: 0), true, "joining a split column is still allowed")
+    expectEqual(tiles(layout.zones), true)
+    expectEqual(layout.zones.map(\.index), Array(0..<9))
+    layout = ColumnLayout(zones: ScreenLayout.fullscreen.zones)!
+    while layout.divideColumn(0) {}
+    expectEqual(layout.columns.map(\.width), [0.125, 0.125, 0.25, 0.5], "an eighth is too narrow to cut again")
+
+    // Saving edited zones: saved layouts only, and every screen on the layout follows
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Display")
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [laptop])
+    let added = cfg.addingSavedLayout(named: "Wide Center", copying: .halves, id: "custom-a")
+    cfg = added.bindings.settingScreenLayout(added.layout, forDisplayID: "laptop")
+    var wide = ColumnLayout(zones: added.layout.zones)!
+    wide.divideColumn(0)
+    wide.moveDivider(1, to: 0.75)
+    cfg = cfg.settingZones(wide.zones, forSavedLayoutWithID: "custom-a")
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop").zones.map(\.width), [0.25, 0.5, 0.25])
+    expectEqual(cfg.settingZones(wide.zones, forSavedLayoutWithID: "halves"), cfg)
+    expectEqual(cfg.settingZones([], forSavedLayoutWithID: "custom-a"), cfg)
+    expectEqual(ScreenLayout.halves.zones.count, 2, "the built-in it was copied from is untouched")
+}
+
 run("Screen nicknames replace system names everywhere, follow the screen across setups, and can be cleared") {
     let laptop = ConnectedScreen(id: "laptop", name: "Built-in Retina Display")
     let monitor = ConnectedScreen(id: "monitor", name: "LS32FG51x")

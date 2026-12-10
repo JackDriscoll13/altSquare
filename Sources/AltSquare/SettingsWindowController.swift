@@ -26,6 +26,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var layoutListStack: NSStackView?
     private var layoutRows: [(id: String, row: LayoutListRowView)] = []
     private var renderedDetail: DetailContent?
+    private var layoutDetailView: LayoutDetailView?
     private var selectedSetupKey: String?
     /// Set while a layout, not a setup, is picked in the sidebar.
     private var selectedLayoutID: String?
@@ -44,13 +45,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static let layoutsHeight: CGFloat = 520
     private static let setupListWidth: CGFloat = 270
     private static let maxTileHeight: CGFloat = 140
+    private static let layoutPictureSize = CGSize(width: 384, height: 240)
     private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
     private static let shortcutsHeight: CGFloat = 356
 
     /// What the right-hand side is showing; it is rebuilt only when this changes.
     private enum DetailContent: Equatable {
         case setup(ScreenSetup?, nicknames: [String: String], layouts: [ScreenLayout], hidden: Set<String>)
-        case layout(ScreenLayout)
+        /// Only the id: edits to the layout update the view in place instead of rebuilding it.
+        case layout(id: String)
     }
 
     init(
@@ -265,8 +268,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         tilesRow.addSubview(tiles)
         NSLayoutConstraint.activate([
             tiles.centerXAnchor.constraint(equalTo: tilesRow.centerXAnchor),
-            tiles.bottomAnchor.constraint(equalTo: tilesRow.bottomAnchor),
-            tilesRow.heightAnchor.constraint(equalToConstant: Self.maxTileHeight + 60),
+            tiles.centerYAnchor.constraint(equalTo: tilesRow.centerYAnchor),
         ])
 
         let detail = NSStackView(views: [tilesRow])
@@ -294,6 +296,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
             detail.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 16),
             detail.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            detail.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
             detail.widthAnchor.constraint(equalToConstant: Self.detailWidth),
         ])
         return wrapper
@@ -601,20 +604,32 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         // Zones are numbered continuously across the setup's screens, left to right.
         // The right-hand side is rebuilt only when what it shows actually changed.
-        let detail: DetailContent = shownLayout.map { .layout($0) } ?? .setup(
+        let detail: DetailContent = shownLayout.map { .layout(id: $0.id) } ?? .setup(
             setup,
             nicknames: bindings.screenNicknames,
             layouts: bindings.savedLayouts,
             hidden: bindings.hiddenLayoutIDs
         )
+        if let shownLayout, detail == renderedDetail {
+            layoutDetailView?.update(layout: shownLayout)
+        }
         if let tiles = screenTilesStack, detail != renderedDetail {
             renderedDetail = detail
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            layoutDetailView = nil
             if let shownLayout {
-                tiles.addArrangedSubview(LayoutDetailView(
+                let layoutID = shownLayout.id
+                let view = LayoutDetailView(
                     layout: shownLayout,
-                    wireframeSize: CGSize(width: Self.maxTileHeight * 1.6, height: Self.maxTileHeight)
-                ))
+                    pictureSize: Self.layoutPictureSize,
+                    onZonesChange: { [weak self] zones in
+                        guard let self else { return }
+                        self.shortcutStore.setSavedLayoutZones(zones, withID: layoutID)
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                )
+                layoutDetailView = view
+                tiles.addArrangedSubview(view)
                 return
             }
             let screens = setup?.screens ?? []
