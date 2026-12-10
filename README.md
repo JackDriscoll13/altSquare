@@ -40,7 +40,7 @@ For example, with a laptop on Fullscreen and an external monitor on Halves, `1` 
 
 **Renaming a screen**
 
-In **Settings… → Screen Layouts**, double-click the name under a screen and type a new one, such as "Laptop" or "Monitor". The name is used in the menu bar and in setup names ("Laptop + Monitor"), and stays with that screen in every setup. Clear the name to go back to the one macOS reports.
+In **Settings… → Screen Layouts**, double-click the name under a screen (or right-click the screen and choose **Rename…**) and type a new one, such as "Laptop" or "Monitor". The name is used in the menu bar and in setup names ("Laptop + Monitor"), and stays with that screen in every setup. Clear the name to go back to the one macOS reports.
 
 ## Default Shortcuts, Window Throw & Switcher
 

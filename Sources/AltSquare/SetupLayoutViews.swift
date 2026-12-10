@@ -146,7 +146,7 @@ final class SetupListRowView: ClickableView {
     }
 }
 
-/// A label that turns into a text field on double-click, for renaming in place.
+/// A label that turns into a text field for renaming in place, on double-click or `beginRenaming()`.
 /// Return or clicking away commits; Escape cancels.
 @MainActor
 final class RenamableLabel: NSTextField, NSTextFieldDelegate {
@@ -171,10 +171,16 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard event.clickCount == 2, !isEditable else {
+        guard event.clickCount == 2 else {
             super.mouseDown(with: event)
             return
         }
+        beginRenaming()
+    }
+
+    /// Switches the label into edit mode with its text selected.
+    func beginRenaming() {
+        guard !isEditable else { return }
         nameBeforeEditing = stringValue
         isEditable = true
         isSelectable = true
@@ -218,6 +224,8 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
 @MainActor
 final class ScreenTileView: NSView {
     private let onSelectLayout: (ScreenLayoutPreset) -> Void
+    private let onRename: (String) -> Void
+    private let nameLabel = RenamableLabel(frame: .zero)
 
     init(
         screen: SetupScreen,
@@ -228,17 +236,17 @@ final class ScreenTileView: NSView {
         onRename: @escaping (String) -> Void
     ) {
         self.onSelectLayout = onSelectLayout
+        self.onRename = onRename
         super.init(frame: .zero)
 
         let wireframe = LayoutWireframeView(preset: screen.layout, startingZoneNumber: startingZoneNumber)
         wireframe.translatesAutoresizingMaskIntoConstraints = false
 
-        let nameLabel = RenamableLabel(frame: .zero)
         nameLabel.stringValue = displayName
         nameLabel.onRename = onRename
         nameLabel.toolTip = displayName == screen.name || screen.name.isEmpty
-            ? "Double-click to rename"
-            : "\(screen.name). Double-click to rename; clear the name to go back."
+            ? "Double-click or right-click to rename"
+            : "\(screen.name). Double-click or right-click to rename."
         nameLabel.font = NSFont.systemFont(ofSize: 12)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingMiddle
@@ -278,6 +286,32 @@ final class ScreenTileView: NSView {
             layoutMenu.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        // Right-clicking the outline or the name offers renaming.
+        let contextMenu = NSMenu()
+        let renameItem = NSMenuItem(title: "Rename…", action: #selector(renameFromMenu), keyEquivalent: "")
+        renameItem.target = self
+        contextMenu.addItem(renameItem)
+        if displayName != screen.name, !screen.name.isEmpty {
+            let resetItem = NSMenuItem(
+                title: "Use “\(screen.name)”",
+                action: #selector(resetNameFromMenu),
+                keyEquivalent: ""
+            )
+            resetItem.target = self
+            contextMenu.addItem(resetItem)
+        }
+        menu = contextMenu
+        wireframe.menu = contextMenu
+        nameLabel.menu = contextMenu
+    }
+
+    @objc private func renameFromMenu() {
+        nameLabel.beginRenaming()
+    }
+
+    @objc private func resetNameFromMenu() {
+        onRename("")
     }
 
     @available(*, unavailable)
