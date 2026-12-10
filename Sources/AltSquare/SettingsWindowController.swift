@@ -72,8 +72,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         selectedSetupKey = nil
         selectTab(tab, animated: false)
         refreshUI()
-        NSApplication.shared.activate()
         window?.center()
+        // A menu bar app is not the active app when its menu item is clicked. The cooperative
+        // `activate()` often leaves the window behind whatever was in front, so bring it forward
+        // explicitly and take focus.
+        window?.orderFrontRegardless()
+        NSApplication.shared.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
