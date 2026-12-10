@@ -36,10 +36,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var recordingAction: SnapAction?
     private var keyMonitor: Any?
 
-    private static let windowWidth: CGFloat = 640
-    private static let layoutsHeight: CGFloat = 370
-    private static let setupListWidth: CGFloat = 170
-    private static let maxTileHeight: CGFloat = 120
+    private static let windowWidth: CGFloat = 800
+    private static let layoutsHeight: CGFloat = 420
+    private static let setupListWidth: CGFloat = 270
+    private static let maxTileHeight: CGFloat = 140
     private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
     private static let shortcutsHeight: CGFloat = 356
 
