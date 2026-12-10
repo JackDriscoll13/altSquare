@@ -445,6 +445,33 @@ run("Screen layouts are remembered per setup: new setups inherit, edits stay loc
     expectEqual(decodedLegacy.snapShortcuts, ShortcutBindings.defaults.snapShortcuts)
 }
 
+run("Screen nicknames replace system names everywhere, follow the screen across setups, and can be cleared") {
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Retina Display")
+    let monitor = ConnectedScreen(id: "monitor", name: "LS32FG51x")
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [monitor])
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+    expectEqual(cfg.displayName(for: cfg.currentSetup!), "Built-in Retina Display + LS32FG51x")
+
+    cfg = cfg.settingNickname("  Monitor ", forScreenID: "monitor", systemName: "LS32FG51x")
+    cfg = cfg.settingNickname("Laptop", forScreenID: "laptop", systemName: "Built-in Retina Display")
+    expectEqual(cfg.screenName(forID: "monitor", systemName: "LS32FG51x"), "Monitor", "trimmed")
+    expectEqual(cfg.displayName(for: cfg.currentSetup!), "Laptop + Monitor")
+    expectEqual(cfg.displayName(for: cfg.setups[0]), "Monitor", "the nickname follows the screen into other setups")
+    expectEqual(cfg.currentSetup?.screens.last?.name, "LS32FG51x", "the system name is kept underneath")
+
+    // Clearing the name, or typing the system name, goes back to the system name
+    cfg = cfg.settingNickname("", forScreenID: "monitor", systemName: "LS32FG51x")
+    expectEqual(cfg.screenName(forID: "monitor", systemName: "LS32FG51x"), "LS32FG51x")
+    cfg = cfg.settingNickname("Built-in Retina Display", forScreenID: "laptop", systemName: "Built-in Retina Display")
+    expectEqual(cfg.screenNicknames.count, 0)
+
+    // Nicknames survive a save/load round trip and reconnecting
+    cfg = cfg.settingNickname("Monitor", forScreenID: "monitor", systemName: "LS32FG51x")
+    let data = try! JSONEncoder().encode(cfg)
+    let loaded = try! JSONDecoder().decode(ShortcutBindings.self, from: data)
+    expectEqual(loaded.enteringSetup(screens: [monitor]).displayName(for: loaded.setups[0]), "Monitor")
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

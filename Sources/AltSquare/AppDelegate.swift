@@ -104,9 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let bindings = shortcutStore.bindings
         let displays = DisplayProvider.currentDisplays()
-        let names = displays.enumerated().map { index, display in
-            display.name.isEmpty ? "Display \(index + 1)" : display.name
-        }
+        let names = displays.map { bindings.screenName(forID: $0.id, systemName: $0.name) }
 
         if !displays.isEmpty {
             menu.addItem(.sectionHeader(title: names.joined(separator: " + ")))

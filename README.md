@@ -38,6 +38,10 @@ For example, with a laptop on Fullscreen and an external monitor on Halves, `1` 
 - **Menu bar icon**: lists the connected screens with their current layout. Open a screen's submenu to pick another.
 - **Settings… → Screen Layouts**: shows every remembered setup, including ones that are not connected. Select a setup to see its screens drawn to scale with their zone numbers, and use the menu under each screen to change its layout.
 
+**Renaming a screen**
+
+In **Settings… → Screen Layouts**, double-click the name under a screen and type a new one, such as "Laptop" or "Monitor". The name is used in the menu bar and in setup names ("Laptop + Monitor"), and stays with that screen in every setup. Clear the name to go back to the one macOS reports.
+
 ## Default Shortcuts, Window Throw & Switcher
 
 Snap shortcuts, the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be changed in **Settings… → Shortcuts & Switcher**.

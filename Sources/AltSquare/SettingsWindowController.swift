@@ -24,6 +24,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var screenTilesStack: NSStackView?
     private var setupRows: [(key: String, row: SetupListRowView)] = []
     private var renderedSetup: ScreenSetup?
+    private var renderedNicknames: [String: String] = [:]
     private var selectedSetupKey: String?
     private var screenObserver: NSObjectProtocol?
 
@@ -471,7 +472,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             }
             for (item, entry) in zip(setups, setupRows) {
                 entry.row.configure(
-                    title: item.displayName,
+                    title: bindings.displayName(for: item),
                     isConnected: item.key == bindings.currentSetupKey,
                     isSelected: item.key == selectedSetupKey
                 )
@@ -480,8 +481,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         // Zones are numbered continuously across the setup's screens, left to right.
         // The screen outlines are rebuilt only when the setup being shown actually changed.
-        if let tiles = screenTilesStack, setup != renderedSetup {
+        if let tiles = screenTilesStack,
+           setup != renderedSetup || bindings.screenNicknames != renderedNicknames {
             renderedSetup = setup
+            renderedNicknames = bindings.screenNicknames
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let screens = setup?.screens ?? []
             // One scale for every screen, so tiles keep their real relative sizes. Narrow screens still
@@ -502,8 +505,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             for screen in screens {
                 let screenID = screen.id
                 let setupKey = setup?.key
+                let systemName = screen.name
                 let tile = ScreenTileView(
                     screen: screen,
+                    displayName: bindings.screenName(forID: screen.id, systemName: screen.name),
                     startingZoneNumber: nextNumber,
                     wireframeSize: CGSize(
                         width: (screen.drawingSize.width * scale).rounded(),
@@ -512,6 +517,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     onSelectLayout: { [weak self] preset in
                         guard let self, let setupKey else { return }
                         self.shortcutStore.setScreenLayout(preset, forDisplayID: screenID, inSetupWithKey: setupKey)
+                        self.refreshUI()
+                    },
+                    onRename: { [weak self] newName in
+                        guard let self else { return }
+                        self.shortcutStore.setNickname(newName, forScreenID: screenID, systemName: systemName)
                         self.refreshUI()
                     }
                 )

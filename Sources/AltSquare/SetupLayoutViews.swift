@@ -146,6 +146,74 @@ final class SetupListRowView: ClickableView {
     }
 }
 
+/// A label that turns into a text field on double-click, for renaming in place.
+/// Return or clicking away commits; Escape cancels.
+@MainActor
+final class RenamableLabel: NSTextField, NSTextFieldDelegate {
+    var onRename: ((String) -> Void)?
+    private var nameBeforeEditing = ""
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        delegate = self
+        maximumNumberOfLines = 1
+        cell?.usesSingleLineMode = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 2, !isEditable else {
+            super.mouseDown(with: event)
+            return
+        }
+        nameBeforeEditing = stringValue
+        isEditable = true
+        isSelectable = true
+        drawsBackground = true
+        backgroundColor = .textBackgroundColor
+        window?.makeFirstResponder(self)
+        currentEditor()?.selectAll(nil)
+    }
+
+    private func finishEditing(commit: Bool) {
+        guard isEditable else { return }
+        isEditable = false
+        isSelectable = false
+        drawsBackground = false
+        let edited = stringValue
+        stringValue = nameBeforeEditing
+        if commit, edited != nameBeforeEditing {
+            // Deferred: the handler rebuilds the view this label lives in.
+            let handler = onRename
+            DispatchQueue.main.async { handler?(edited) }
+        }
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        finishEditing(commit: true)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            // Discard the field editor's text first, or ending the edit would write it back.
+            abortEditing()
+            finishEditing(commit: false)
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        return false
+    }
+}
+
 /// One screen of a setup: its outline drawn to scale, its name, and a menu to choose its layout.
 @MainActor
 final class ScreenTileView: NSView {
@@ -153,9 +221,11 @@ final class ScreenTileView: NSView {
 
     init(
         screen: SetupScreen,
+        displayName: String,
         startingZoneNumber: Int,
         wireframeSize: CGSize,
-        onSelectLayout: @escaping (ScreenLayoutPreset) -> Void
+        onSelectLayout: @escaping (ScreenLayoutPreset) -> Void,
+        onRename: @escaping (String) -> Void
     ) {
         self.onSelectLayout = onSelectLayout
         super.init(frame: .zero)
@@ -163,7 +233,12 @@ final class ScreenTileView: NSView {
         let wireframe = LayoutWireframeView(preset: screen.layout, startingZoneNumber: startingZoneNumber)
         wireframe.translatesAutoresizingMaskIntoConstraints = false
 
-        let nameLabel = NSTextField(labelWithString: screen.name.isEmpty ? "Display" : screen.name)
+        let nameLabel = RenamableLabel(frame: .zero)
+        nameLabel.stringValue = displayName
+        nameLabel.onRename = onRename
+        nameLabel.toolTip = displayName == screen.name || screen.name.isEmpty
+            ? "Double-click to rename"
+            : "\(screen.name). Double-click to rename; clear the name to go back."
         nameLabel.font = NSFont.systemFont(ofSize: 12)
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingMiddle

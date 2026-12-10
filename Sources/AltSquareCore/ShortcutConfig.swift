@@ -225,6 +225,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var setups: [ScreenSetup]
     /// Key of the setup matching the screens connected right now.
     public var currentSetupKey: String?
+    /// Names the user has given to screens, keyed by screen identity. Used wherever a screen is shown.
+    public var screenNicknames: [String: String]
 
     /// Layout given to a screen that has never been seen in any setup.
     public static let defaultScreenLayout: ScreenLayoutPreset = .halves
@@ -234,13 +236,15 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         throwModifier: ThrowModifierPreset,
         switcherLayout: SwitcherLayout = .horizontalThumbnails,
         setups: [ScreenSetup] = [],
-        currentSetupKey: String? = nil
+        currentSetupKey: String? = nil,
+        screenNicknames: [String: String] = [:]
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
         self.switcherLayout = switcherLayout
         self.setups = setups
         self.currentSetupKey = currentSetupKey
+        self.screenNicknames = screenNicknames
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -249,6 +253,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         case switcherLayout
         case setups
         case currentSetupKey
+        case screenNicknames
     }
 
     public init(from decoder: Decoder) throws {
@@ -258,6 +263,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
         setups = try container.decodeIfPresent([ScreenSetup].self, forKey: .setups) ?? []
         currentSetupKey = try container.decodeIfPresent(String.self, forKey: .currentSetupKey)
+        screenNicknames = try container.decodeIfPresent([String: String].self, forKey: .screenNicknames) ?? [:]
     }
 
     public static let defaults = ShortcutBindings(
@@ -274,6 +280,33 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var currentSetup: ScreenSetup? {
         guard let currentSetupKey else { return nil }
         return setups.first { $0.key == currentSetupKey }
+    }
+
+    /// The name to show for a screen: the user's nickname if they gave one, else the system's name.
+    public func screenName(forID id: String, systemName: String) -> String {
+        if let nickname = screenNicknames[id], !nickname.isEmpty {
+            return nickname
+        }
+        return systemName.isEmpty ? "Display" : systemName
+    }
+
+    /// The name to show for a setup, built from its screens' names in left-to-right order.
+    public func displayName(for setup: ScreenSetup) -> String {
+        setup.screens
+            .map { screenName(forID: $0.id, systemName: $0.name) }
+            .joined(separator: " + ")
+    }
+
+    /// Gives a screen a nickname. An empty name, or one equal to the system's, removes the nickname.
+    public func settingNickname(_ nickname: String?, forScreenID id: String, systemName: String) -> ShortcutBindings {
+        var copy = self
+        let trimmed = (nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == systemName {
+            copy.screenNicknames[id] = nil
+        } else {
+            copy.screenNicknames[id] = trimmed
+        }
+        return copy
     }
 
     /// Returns the layout for `displayID` in the current setup.
