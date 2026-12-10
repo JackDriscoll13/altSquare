@@ -450,7 +450,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             list.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for item in setups {
                 let key = item.key
-                let row = SetupListRowView(
+                let row = SetupListRowView()
+                row.configure(
                     title: item.displayName,
                     isConnected: key == bindings.currentSetupKey,
                     isSelected: key == selectedSetupKey

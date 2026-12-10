@@ -87,46 +87,62 @@ final class LayoutWireframeView: NSView {
     }
 }
 
-/// One row in the setups list.
+/// One row in the setups list: a single line at a fixed height, with a dot marking the connected setup.
 @MainActor
 final class SetupListRowView: ClickableView {
-    init(title: String, isConnected: Bool, isSelected: Bool) {
+    static let rowHeight: CGFloat = 28
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let connectedDot = NSView()
+
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
-        layer?.backgroundColor = isSelected
-            ? NSColor.labelColor.withAlphaComponent(0.10).cgColor
-            : NSColor.clear.cgColor
 
-        let titleLabel = NSTextField(wrappingLabelWithString: title)
-        titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: isSelected ? .medium : .regular)
-        titleLabel.maximumNumberOfLines = 3
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView(views: [titleLabel])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 1
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        connectedDot.wantsLayer = true
+        connectedDot.layer?.cornerRadius = 3.5
+        connectedDot.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        connectedDot.toolTip = "Connected now"
+        connectedDot.translatesAutoresizingMaskIntoConstraints = false
 
-        if isConnected {
-            let connectedLabel = NSTextField(labelWithString: "Connected now")
-            connectedLabel.font = NSFont.systemFont(ofSize: 10.5)
-            connectedLabel.textColor = .controlAccentColor
-            stack.addArrangedSubview(connectedLabel)
-        }
-
-        addSubview(stack)
+        addSubview(titleLabel)
+        addSubview(connectedDot)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            heightAnchor.constraint(equalToConstant: Self.rowHeight),
+
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: connectedDot.leadingAnchor, constant: -6),
+
+            connectedDot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            connectedDot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            connectedDot.widthAnchor.constraint(equalToConstant: 7),
+            connectedDot.heightAnchor.constraint(equalToConstant: 7),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    func configure(title: String, isConnected: Bool, isSelected: Bool) {
+        if titleLabel.stringValue != title {
+            titleLabel.stringValue = title
+            toolTip = title
+        }
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: isSelected ? .medium : .regular)
+        connectedDot.isHidden = !isConnected
+        layer?.backgroundColor = isSelected
+            ? NSColor.labelColor.withAlphaComponent(0.10).cgColor
+            : NSColor.clear.cgColor
     }
 }
 
