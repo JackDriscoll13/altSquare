@@ -1,5 +1,27 @@
 # altSquare — Feature Inventory & Incremental Roadmap
 
+## Next Up
+
+The original roadmap below (Steps 0–6) is built. This is the working list of what comes next, as of 2026-12-10, in the order it was written down rather than a committed priority order.
+
+1. **Make the Shortcuts & Switcher settings tab better.** The Screen Layouts tab was reworked; this one has not been, and it now sits in an 800-wide window it was not designed for.
+2. **Fix and polish the switcher's window tiles.**
+   - Buggy when apps are opened or closed while it is in use.
+   - Minimized apps do not work.
+   - The UI for clicking the zone numbers in the switcher is bad.
+3. **"The switcher itself should be able…"** This item was left unfinished when the list was written. Fill it in before starting on it.
+4. **Separate on/off toggles for the two halves of the app:** the layout (snapping) functionality, and the AltTab functionality (`Opt + Tab` opening the switcher). A user should be able to run either one without the other.
+5. **Hotkey settings that are clean, adjustable, simple and clear.** They are not today.
+
+Items 1 and 5 overlap: the hotkey controls live on the Shortcuts & Switcher tab.
+
+**Still to verify by hand**
+
+- Switching between setups live when a screen is plugged in or unplugged.
+- How the Shortcuts & Switcher tab looks at the 800-point window width.
+
+---
+
 ## Target Environment & Constraints
 
 - **App / Repo:** `altSquare`
