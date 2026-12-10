@@ -22,11 +22,11 @@ class ClickableView: NSView {
 /// Draws one screen as a single outline, cut into its layout's numbered zones by thin divider lines.
 @MainActor
 final class LayoutWireframeView: NSView {
-    private let preset: ScreenLayoutPreset
+    private let layout: ScreenLayout
     private let startingZoneNumber: Int
 
-    init(preset: ScreenLayoutPreset, startingZoneNumber: Int) {
-        self.preset = preset
+    init(layout: ScreenLayout, startingZoneNumber: Int) {
+        self.layout = layout
         self.startingZoneNumber = startingZoneNumber
         super.init(frame: .zero)
     }
@@ -50,7 +50,7 @@ final class LayoutWireframeView: NSView {
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         NSColor.secondaryLabelColor.withAlphaComponent(0.45).setStroke()
-        for zone in preset.zones {
+        for zone in layout.zones {
             let rect = zone.frame(in: screenRect)
             let dividers = NSBezierPath()
             dividers.lineWidth = 1
@@ -75,7 +75,7 @@ final class LayoutWireframeView: NSView {
             .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
             .foregroundColor: NSColor.secondaryLabelColor,
         ]
-        for zone in preset.zones {
+        for zone in layout.zones {
             let rect = zone.frame(in: screenRect)
             let text = NSString(string: "\(startingZoneNumber + zone.index)")
             let size = text.size(withAttributes: attributes)
@@ -275,23 +275,27 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
 /// One screen of a setup: its outline drawn to scale, its name, and a menu to choose its layout.
 @MainActor
 final class ScreenTileView: NSView {
-    private let onSelectLayout: (ScreenLayoutPreset) -> Void
+    private let layouts: [ScreenLayout]
+    private let onSelectLayout: (ScreenLayout) -> Void
     private let onRename: (String) -> Void
     private let nameLabel = RenamableLabel(frame: .zero)
 
     init(
         screen: SetupScreen,
+        layout: ScreenLayout,
+        layouts: [ScreenLayout],
         displayName: String,
         startingZoneNumber: Int,
         wireframeSize: CGSize,
-        onSelectLayout: @escaping (ScreenLayoutPreset) -> Void,
+        onSelectLayout: @escaping (ScreenLayout) -> Void,
         onRename: @escaping (String) -> Void
     ) {
+        self.layouts = layouts
         self.onSelectLayout = onSelectLayout
         self.onRename = onRename
         super.init(frame: .zero)
 
-        let wireframe = LayoutWireframeView(preset: screen.layout, startingZoneNumber: startingZoneNumber)
+        let wireframe = LayoutWireframeView(layout: layout, startingZoneNumber: startingZoneNumber)
         wireframe.translatesAutoresizingMaskIntoConstraints = false
 
         nameLabel.stringValue = displayName
@@ -307,8 +311,11 @@ final class ScreenTileView: NSView {
         let layoutMenu = NSPopUpButton(frame: .zero, pullsDown: false)
         layoutMenu.controlSize = .small
         layoutMenu.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        layoutMenu.addItems(withTitles: ScreenLayoutPreset.allCases.map(\.displayName))
-        if let index = ScreenLayoutPreset.allCases.firstIndex(of: screen.layout) {
+        // Items are added one by one: `addItems(withTitles:)` drops layouts that share a name.
+        for option in layouts {
+            layoutMenu.menu?.addItem(NSMenuItem(title: option.displayName, action: nil, keyEquivalent: ""))
+        }
+        if let index = layouts.firstIndex(where: { $0.id == layout.id }) {
             layoutMenu.selectItem(at: index)
         }
         layoutMenu.target = self
@@ -372,8 +379,7 @@ final class ScreenTileView: NSView {
     }
 
     @objc private func layoutMenuChanged(_ sender: NSPopUpButton) {
-        let presets = ScreenLayoutPreset.allCases
-        guard presets.indices.contains(sender.indexOfSelectedItem) else { return }
-        onSelectLayout(presets[sender.indexOfSelectedItem])
+        guard layouts.indices.contains(sender.indexOfSelectedItem) else { return }
+        onSelectLayout(layouts[sender.indexOfSelectedItem])
     }
 }

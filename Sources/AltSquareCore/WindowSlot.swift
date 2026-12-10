@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Logical placement zone occupied by a window on a display, derived from the active `ScreenLayoutPreset`.
+/// Logical placement zone occupied by a window on a display, derived from the active `ScreenLayout`.
 public enum WindowSlot: Equatable, Codable, Sendable, Hashable {
     case zone(LayoutZone)
     case fullscreen
@@ -48,13 +48,13 @@ public struct WindowSlotLocation: Equatable, Codable, Sendable, Hashable {
     }
 }
 
-/// Classifies a window's AX frame into a `WindowSlotLocation` against the active `ScreenLayoutPreset`
+/// Classifies a window's AX frame into a `WindowSlotLocation` against the active `ScreenLayout`
 /// (with tolerant height matching for apps like Terminal whose height snaps to character-cell increments).
 public enum WindowSlotClassifier {
     public static func classify(
         frame: CGRect?,
         in displays: [DisplayInfo],
-        layout: ScreenLayoutPreset = .halves,
+        layout: ScreenLayout = .halves,
         edgeTolerance: CGFloat = 28,
         heightTolerance: CGFloat = 44
     ) -> WindowSlotLocation? {
@@ -70,7 +70,7 @@ public enum WindowSlotClassifier {
     public static func classify(
         frame: CGRect?,
         in displays: [DisplayInfo],
-        layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset,
+        layoutForDisplay: (DisplayInfo) -> ScreenLayout,
         edgeTolerance: CGFloat = 28,
         heightTolerance: CGFloat = 44
     ) -> WindowSlotLocation? {

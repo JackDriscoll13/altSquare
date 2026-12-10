@@ -223,8 +223,8 @@ run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display 
     let full27 = SnapGeometry.targetFrame(for: .fullscreen, in: monitor27.visibleFrame)
     let leftLaptop = SnapGeometry.targetFrame(for: .leftHalf, in: laptopDisplay.visibleFrame)
 
-    let leftZone = ScreenLayoutPreset.halves.zones[0]
-    let rightZone = ScreenLayoutPreset.halves.zones[1]
+    let leftZone = ScreenLayout.halves.zones[0]
+    let rightZone = ScreenLayout.halves.zones[1]
 
     // Exact snaps on negative-Y 27" monitor
     expectEqual(
@@ -272,7 +272,7 @@ run("WindowSlotClassifier identifies Left/Right/Fullscreen/Floating per display 
     expectEqual(rightStack.map(\.id), ["chrome", "term"], "excludes minimized & other slots/displays")
 
     // Thirds layout classification
-    let centerThird = ScreenLayoutPreset.thirds.zones[1]
+    let centerThird = ScreenLayout.thirds.zones[1]
     let centerFrame = centerThird.frame(in: monitor27.visibleFrame)
     expectEqual(
         WindowSlotClassifier.classify(frame: centerFrame, in: displays, layout: .thirds),
@@ -305,11 +305,11 @@ run("HoverActivationGate ignores resting cursor until movement threshold, and Sw
     expectEqual(state.isVisible, false)
 }
 
-run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, and LayoutNavigation cycles 3+ zones") {
+run("Built-in layout zones tile flush, DragSnapZone hit-tests all presets, and LayoutNavigation cycles 3+ zones") {
     let visible = monitor27.visibleFrame // x: 1512..4072 (w=2560, not divisible by 3), y: -433..982
 
     // Thirds tile flush with zero gaps or overlaps on 2560px width
-    let thirds = ScreenLayoutPreset.thirds.zones.map { $0.frame(in: visible) }
+    let thirds = ScreenLayout.thirds.zones.map { $0.frame(in: visible) }
     expectEqual(thirds[0].minX, visible.minX)
     expectEqual(thirds[0].maxX, thirds[1].minX, "third 0->1 flush")
     expectEqual(thirds[1].maxX, thirds[2].minX, "third 1->2 flush")
@@ -317,24 +317,24 @@ run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, an
     expectEqual(thirds[0].width + thirds[1].width + thirds[2].width, visible.width)
 
     // Quadrants tile flush 2x2
-    let quads = ScreenLayoutPreset.quadrants.zones.map { $0.frame(in: visible) }
+    let quads = ScreenLayout.quadrants.zones.map { $0.frame(in: visible) }
     expectEqual(quads[0].maxX, quads[1].minX)
     expectEqual(quads[0].maxY, quads[2].minY)
     expectEqual(quads[3].maxX, visible.maxX)
     expectEqual(quads[3].maxY, visible.maxY)
 
     // DragSnapZone on Halves stays Left/Right near titlebars and uses menu bar for Fullscreen
-    expectEqual(DragSnapZone.target(for: CGPoint(x: 1700, y: -420), in: visible, layout: .halves), .zone(ScreenLayoutPreset.halves.zones[0]))
-    expectEqual(DragSnapZone.target(for: CGPoint(x: 3800, y: -420), in: visible, layout: .halves), .zone(ScreenLayoutPreset.halves.zones[1]))
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 1700, y: -420), in: visible, layout: .halves), .zone(ScreenLayout.halves.zones[0]))
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 3800, y: -420), in: visible, layout: .halves), .zone(ScreenLayout.halves.zones[1]))
     expectEqual(DragSnapZone.target(for: CGPoint(x: 2500, y: -445), in: visible, layout: .halves), .fullscreen)
 
     // DragSnapZone on Quadrants hits bottom-right accurately
-    expectEqual(DragSnapZone.target(for: CGPoint(x: 3600, y: 700), in: visible, layout: .quadrants), .zone(ScreenLayoutPreset.quadrants.zones[3]))
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 3600, y: 700), in: visible, layout: .quadrants), .zone(ScreenLayout.quadrants.zones[3]))
 
     // LayoutNavigation on 3-zone Thirds cycles forward/backward
-    let t0 = ScreenLayoutPreset.thirds.zones[0]
-    let t1 = ScreenLayoutPreset.thirds.zones[1]
-    let t2 = ScreenLayoutPreset.thirds.zones[2]
+    let t0 = ScreenLayout.thirds.zones[0]
+    let t1 = ScreenLayout.thirds.zones[1]
+    let t2 = ScreenLayout.thirds.zones[2]
     expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t0.frame(in: visible), in: visible, layout: .thirds), .zone(t1))
     expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t1.frame(in: visible), in: visible, layout: .thirds), .zone(t2))
     expectEqual(LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: t2.frame(in: visible), in: visible, layout: .thirds), .zone(t0), "wraps around")
@@ -443,6 +443,105 @@ run("Screen layouts are remembered per setup: new setups inherit, edits stay loc
     let decodedLegacy = try! JSONDecoder().decode(ShortcutBindings.self, from: legacyData)
     expectEqual(decodedLegacy.setups.count, 0)
     expectEqual(decodedLegacy.snapShortcuts, ShortcutBindings.defaults.snapShortcuts)
+}
+
+run("Layouts are values: built-ins keep their old ids, old settings load, and a saved layout snaps and numbers like a built-in") {
+    // Built-in ids are the names older settings stored, in menu order
+    expectEqual(
+        ScreenLayout.builtIns.map(\.id),
+        ["fullscreen", "halves", "twoThirdsLeft", "twoThirdsRight", "thirds", "quadrants"]
+    )
+    expectEqual(ScreenLayout.builtIns.map(\.zones.count), [1, 2, 2, 2, 3, 4])
+    expectEqual(ScreenLayout.halves.isBuiltIn, true)
+    for layout in ScreenLayout.builtIns {
+        expectEqual(layout.zones.map(\.index), Array(0..<layout.zones.count), "\(layout.id) zone indexes follow order")
+    }
+
+    // Settings saved when a screen's layout was a plain name such as "thirds" still load
+    let oldJSON = """
+    {"snapShortcuts":[],"throwModifier":"commandOption","currentSetupKey":"laptop",
+     "setups":[{"screens":[{"id":"laptop","name":"Built-in Display","layout":"thirds"}]}]}
+    """
+    let old = try! JSONDecoder().decode(ShortcutBindings.self, from: Data(oldJSON.utf8))
+    expectEqual(old.screenLayout(forDisplayID: "laptop"), .thirds)
+    expectEqual(old.savedLayouts.count, 0)
+    expectEqual(old.allLayouts, ScreenLayout.builtIns)
+
+    // A saved 25/50/25 layout
+    let wideCenter = ScreenLayout(id: "custom-1", name: "Wide Center", zones: [
+        LayoutZone(id: "zone1", index: 0, displayName: "Zone 1", symbolName: "rectangle", x: 0, y: 0, width: 0.25, height: 1),
+        LayoutZone(id: "zone2", index: 1, displayName: "Zone 2", symbolName: "rectangle", x: 0.25, y: 0, width: 0.5, height: 1),
+        LayoutZone(id: "zone3", index: 2, displayName: "Zone 3", symbolName: "rectangle", x: 0.75, y: 0, width: 0.25, height: 1),
+    ])
+    expectEqual(wideCenter.isBuiltIn, false)
+
+    var cfg = ShortcutBindings.defaults
+    cfg.savedLayouts = [wideCenter]
+    expectEqual(cfg.allLayouts.count, 7)
+    expectEqual(cfg.allLayouts.last, wideCenter, "saved layouts come after the built-ins")
+
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Display")
+    let monitor = ConnectedScreen(id: "monitor", name: "Studio Display")
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+    cfg = cfg.settingScreenLayout(wideCenter, forDisplayID: "monitor")
+    expectEqual(cfg.currentSetup?.screens.map(\.layoutID), ["halves", "custom-1"])
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), wideCenter)
+
+    // The saved layout follows the screen into a new setup, like a built-in does
+    cfg = cfg.enteringSetup(screens: [monitor])
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), wideCenter)
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+
+    // Round trip keeps the saved layout and which screen uses it
+    let data = try! JSONEncoder().encode(cfg)
+    let loaded = try! JSONDecoder().decode(ShortcutBindings.self, from: data)
+    expectEqual(loaded, cfg)
+    expectEqual(loaded.screenLayout(forDisplayID: "monitor"), wideCenter)
+
+    // Zones are numbered across screens and fill the screen flush
+    let laptopDisplay = DisplayInfo(
+        id: "laptop", name: "Built-in Display",
+        frame: CGRect(x: 0, y: 0, width: 1500, height: 900),
+        visibleFrame: CGRect(x: 0, y: 25, width: 1500, height: 875)
+    )
+    let monitorDisplay = DisplayInfo(
+        id: "monitor", name: "Studio Display",
+        frame: CGRect(x: 1500, y: 0, width: 2000, height: 1000),
+        visibleFrame: CGRect(x: 1500, y: 25, width: 2000, height: 975)
+    )
+    let zones = WorkspaceZoneMap.build(displays: [monitorDisplay, laptopDisplay]) { cfg.screenLayout(forDisplayID: $0.id) }
+    expectEqual(zones.map(\.globalNumber), [1, 2, 3, 4, 5])
+    expectEqual(WorkspaceZoneMap.numberRangeLabel(for: "monitor", in: zones), "3–5")
+    let visible = monitorDisplay.visibleFrame
+    let frames = wideCenter.zones.map { $0.frame(in: visible) }
+    expectEqual(frames.map(\.minX), [1500, 2000, 3000])
+    expectEqual(frames.map(\.width), [500, 1000, 500])
+    expectEqual(frames.map(\.height), [975, 975, 975])
+
+    // Dragging and the prev/next shortcuts work on it as on Thirds
+    expectEqual(DragSnapZone.target(for: CGPoint(x: 2500, y: 400), in: visible, layout: wideCenter), .zone(wideCenter.zones[1]))
+    expectEqual(
+        LayoutNavigation.resolveTarget(for: .rightHalf, currentFrame: frames[1], in: visible, layout: wideCenter),
+        .zone(wideCenter.zones[2])
+    )
+    expectEqual(
+        LayoutNavigation.resolveTarget(for: .leftHalf, currentFrame: frames[0], in: visible, layout: wideCenter),
+        .zone(wideCenter.zones[2]),
+        "wraps around"
+    )
+
+    // A layout id that no longer exists falls back to Halves; bad saved layouts are dropped on load
+    var missing = cfg
+    missing.savedLayouts = []
+    expectEqual(missing.screenLayout(forDisplayID: "monitor"), .halves)
+    var object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    object["savedLayouts"] = [
+        ["id": "halves", "name": "Impostor", "zones": (object["savedLayouts"] as! [[String: Any]])[0]["zones"]!],
+        ["id": "custom-empty", "name": "Empty", "zones": [Any]()],
+    ]
+    let filtered = try! JSONDecoder().decode(ShortcutBindings.self, from: JSONSerialization.data(withJSONObject: object))
+    expectEqual(filtered.savedLayouts.count, 0)
+    expectEqual(filtered.layout(withID: "halves"), .halves)
 }
 
 run("Screen nicknames replace system names everywhere, follow the screen across setups, and can be cleared") {

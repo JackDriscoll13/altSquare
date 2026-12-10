@@ -16,8 +16,8 @@ final class AXWindowController {
     private static let axTimeoutSeconds: Float = 0.15
 
     /// Performs a keyboard snap action strictly on the focused window's current monitor,
-    /// using that monitor's assigned `ScreenLayoutPreset`.
-    func perform(_ action: SnapAction, layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset) {
+    /// using that monitor's assigned `ScreenLayout`.
+    func perform(_ action: SnapAction, layoutForDisplay: (DisplayInfo) -> ScreenLayout) {
         guard Permissions.isAccessibilityGranted else {
             print("[altSquare] Ignoring \(action.displayName): Accessibility permission not granted.")
             fflush(stdout)
@@ -187,7 +187,7 @@ final class AXWindowController {
         on captured: CapturedWindow,
         targetDisplay: DisplayInfo?,
         raiseAfterSnap: Bool,
-        layout: ScreenLayoutPreset = .halves
+        layout: ScreenLayout = .halves
     ) {
         guard let currentFrame = readFrame(of: captured.window) else { return }
         let display: DisplayInfo

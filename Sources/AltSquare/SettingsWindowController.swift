@@ -517,17 +517,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 let screenID = screen.id
                 let setupKey = setup?.key
                 let systemName = screen.name
+                let layout = bindings.layout(for: screen)
                 let tile = ScreenTileView(
                     screen: screen,
+                    layout: layout,
+                    layouts: ScreenLayout.builtIns,
                     displayName: bindings.screenName(forID: screen.id, systemName: screen.name),
                     startingZoneNumber: nextNumber,
                     wireframeSize: CGSize(
                         width: (screen.drawingSize.width * scale).rounded(),
                         height: (screen.drawingSize.height * scale).rounded()
                     ),
-                    onSelectLayout: { [weak self] preset in
+                    onSelectLayout: { [weak self] layout in
                         guard let self, let setupKey else { return }
-                        self.shortcutStore.setScreenLayout(preset, forDisplayID: screenID, inSetupWithKey: setupKey)
+                        self.shortcutStore.setScreenLayout(layout, forDisplayID: screenID, inSetupWithKey: setupKey)
                         self.refreshUI()
                     },
                     onRename: { [weak self] newName in
@@ -537,7 +540,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     }
                 )
                 tiles.addArrangedSubview(tile)
-                nextNumber += screen.layout.zones.count
+                nextNumber += layout.zones.count
             }
         }
     }

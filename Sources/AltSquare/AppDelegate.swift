@@ -130,16 +130,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.attributedTitle = title
 
             let submenu = NSMenu()
-            for preset in ScreenLayoutPreset.allCases {
+            for preset in ScreenLayout.builtIns {
                 let option = NSMenuItem(
                     title: preset.displayName,
                     action: #selector(selectDisplayScreenLayout(_:)),
                     keyEquivalent: ""
                 )
                 option.image = Self.thumbnail(for: preset)
-                option.representedObject = "\(display.id)|\(preset.rawValue)"
+                option.representedObject = "\(display.id)|\(preset.id)"
                 option.target = self
-                option.state = (preset == assigned) ? .on : .off
+                option.state = (preset.id == assigned.id) ? .on : .off
                 submenu.addItem(option)
             }
             item.submenu = submenu
@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Small template picture of a layout's zones, tinted by the menu like any other menu icon.
-    private static func thumbnail(for preset: ScreenLayoutPreset) -> NSImage {
+    private static func thumbnail(for preset: ScreenLayout) -> NSImage {
         let size = NSSize(width: 22, height: 14)
         let zones = preset.zones
         let image = NSImage(size: size, flipped: true) { rect in
@@ -199,10 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectDisplayScreenLayout(_ sender: NSMenuItem) {
         guard let payload = sender.representedObject as? String else { return }
         let parts = payload.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, let preset = ScreenLayoutPreset(rawValue: String(parts[1])) else {
+        guard parts.count == 2,
+              let layout = shortcutStore.bindings.allLayouts.first(where: { $0.id == String(parts[1]) })
+        else {
             return
         }
-        shortcutStore.setScreenLayout(preset, forDisplayID: String(parts[0]))
+        shortcutStore.setScreenLayout(layout, forDisplayID: String(parts[0]))
     }
 
     @objc private func openSettings() {

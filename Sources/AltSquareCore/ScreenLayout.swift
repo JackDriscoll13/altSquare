@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// A single normalized rectangular zone inside a `ScreenLayoutPreset` (coordinates in `0.0...1.0`, top-left origin).
+/// A single normalized rectangular zone inside a `ScreenLayout` (coordinates in `0.0...1.0`, top-left origin).
 public struct LayoutZone: Equatable, Codable, Sendable, Hashable {
     public let id: String
     public let index: Int
@@ -43,82 +43,74 @@ public struct LayoutZone: Equatable, Codable, Sendable, Hashable {
     }
 }
 
-/// Built-in configurable screen layout presets (assignable independently per connected display).
-public enum ScreenLayoutPreset: String, CaseIterable, Codable, Sendable, Hashable {
-    case fullscreen
-    case halves
-    case twoThirdsLeft
-    case twoThirdsRight
-    case thirds
-    case quadrants
+/// How one screen is cut into zones: either one of the six built-in layouts or one the user saved.
+public struct ScreenLayout: Codable, Equatable, Sendable, Hashable, Identifiable {
+    /// Stable identity. Built-ins use fixed ids (`"halves"` etc.); saved layouts get a generated one.
+    public let id: String
+    public var name: String
+    /// Zones in number order (left to right, then top to bottom); each zone's `index` is its position here.
+    public var zones: [LayoutZone]
 
-    public var displayName: String {
-        switch self {
-        case .fullscreen: "Fullscreen"
-        case .halves: "Halves"
-        case .twoThirdsLeft: "Two-Thirds Left"
-        case .twoThirdsRight: "Two-Thirds Right"
-        case .thirds: "Thirds"
-        case .quadrants: "Quadrants"
-        }
+    public init(id: String, name: String, zones: [LayoutZone]) {
+        self.id = id
+        self.name = name
+        self.zones = zones
     }
 
-    public var ratioDescription: String {
-        switch self {
-        case .fullscreen: "100% · Single Zone"
-        case .halves: "50% · 50%"
-        case .twoThirdsLeft: "67% · 33%"
-        case .twoThirdsRight: "33% · 67%"
-        case .thirds: "33% · 33% · 33%"
-        case .quadrants: "2×2 Grid"
-        }
+    public var displayName: String { name }
+
+    public var isBuiltIn: Bool {
+        Self.builtIns.contains { $0.id == id }
     }
 
-    public var zones: [LayoutZone] {
-        switch self {
-        case .fullscreen:
-            return [
-                LayoutZone(id: "fullscreen", index: 0, displayName: "Fullscreen", symbolName: "rectangle.inset.filled", x: 0, y: 0, width: 1, height: 1),
-            ]
+    /// The built-in layouts, in menu order.
+    public static let builtIns: [ScreenLayout] = [fullscreen, halves, twoThirdsLeft, twoThirdsRight, thirds, quadrants]
 
-        case .halves:
-            return [
-                LayoutZone(id: "leftHalf", index: 0, displayName: "Left Half", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: 0.5, height: 1),
-                LayoutZone(id: "rightHalf", index: 1, displayName: "Right Half", symbolName: "rectangle.righthalf.filled", x: 0.5, y: 0, width: 0.5, height: 1),
-            ]
-
-        case .twoThirdsLeft:
-            let split: CGFloat = 2.0 / 3.0
-            return [
-                LayoutZone(id: "leftTwoThirds", index: 0, displayName: "Left Two-Thirds", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: split, height: 1),
-                LayoutZone(id: "rightThird", index: 1, displayName: "Right Third", symbolName: "rectangle.righthalf.filled", x: split, y: 0, width: 1 - split, height: 1),
-            ]
-
-        case .twoThirdsRight:
-            let split: CGFloat = 1.0 / 3.0
-            return [
-                LayoutZone(id: "leftThird", index: 0, displayName: "Left Third", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: split, height: 1),
-                LayoutZone(id: "rightTwoThirds", index: 1, displayName: "Right Two-Thirds", symbolName: "rectangle.righthalf.filled", x: split, y: 0, width: 1 - split, height: 1),
-            ]
-
-        case .thirds:
-            let oneThird: CGFloat = 1.0 / 3.0
-            let twoThirds: CGFloat = 2.0 / 3.0
-            return [
-                LayoutZone(id: "firstThird", index: 0, displayName: "Left Third", symbolName: "rectangle.leadingthird.inset.filled", x: 0, y: 0, width: oneThird, height: 1),
-                LayoutZone(id: "centerThird", index: 1, displayName: "Center Third", symbolName: "rectangle.center.inset.filled", x: oneThird, y: 0, width: oneThird, height: 1),
-                LayoutZone(id: "lastThird", index: 2, displayName: "Right Third", symbolName: "rectangle.trailingthird.inset.filled", x: twoThirds, y: 0, width: 1 - twoThirds, height: 1),
-            ]
-
-        case .quadrants:
-            return [
-                LayoutZone(id: "topLeft", index: 0, displayName: "Top Left", symbolName: "rectangle.inset.topleft.filled", x: 0, y: 0, width: 0.5, height: 0.5),
-                LayoutZone(id: "topRight", index: 1, displayName: "Top Right", symbolName: "rectangle.inset.topright.filled", x: 0.5, y: 0, width: 0.5, height: 0.5),
-                LayoutZone(id: "bottomLeft", index: 2, displayName: "Bottom Left", symbolName: "rectangle.inset.bottomleft.filled", x: 0, y: 0.5, width: 0.5, height: 0.5),
-                LayoutZone(id: "bottomRight", index: 3, displayName: "Bottom Right", symbolName: "rectangle.inset.bottomright.filled", x: 0.5, y: 0.5, width: 0.5, height: 0.5),
-            ]
-        }
+    public static func builtIn(withID id: String) -> ScreenLayout? {
+        builtIns.first { $0.id == id }
     }
+
+    public static let fullscreen = ScreenLayout(id: "fullscreen", name: "Fullscreen", zones: [
+        LayoutZone(id: "fullscreen", index: 0, displayName: "Fullscreen", symbolName: "rectangle.inset.filled", x: 0, y: 0, width: 1, height: 1),
+    ])
+
+    public static let halves = ScreenLayout(id: "halves", name: "Halves", zones: [
+        LayoutZone(id: "leftHalf", index: 0, displayName: "Left Half", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: 0.5, height: 1),
+        LayoutZone(id: "rightHalf", index: 1, displayName: "Right Half", symbolName: "rectangle.righthalf.filled", x: 0.5, y: 0, width: 0.5, height: 1),
+    ])
+
+    public static let twoThirdsLeft: ScreenLayout = {
+        let split: CGFloat = 2.0 / 3.0
+        return ScreenLayout(id: "twoThirdsLeft", name: "Two-Thirds Left", zones: [
+            LayoutZone(id: "leftTwoThirds", index: 0, displayName: "Left Two-Thirds", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: split, height: 1),
+            LayoutZone(id: "rightThird", index: 1, displayName: "Right Third", symbolName: "rectangle.righthalf.filled", x: split, y: 0, width: 1 - split, height: 1),
+        ])
+    }()
+
+    public static let twoThirdsRight: ScreenLayout = {
+        let split: CGFloat = 1.0 / 3.0
+        return ScreenLayout(id: "twoThirdsRight", name: "Two-Thirds Right", zones: [
+            LayoutZone(id: "leftThird", index: 0, displayName: "Left Third", symbolName: "rectangle.lefthalf.filled", x: 0, y: 0, width: split, height: 1),
+            LayoutZone(id: "rightTwoThirds", index: 1, displayName: "Right Two-Thirds", symbolName: "rectangle.righthalf.filled", x: split, y: 0, width: 1 - split, height: 1),
+        ])
+    }()
+
+    public static let thirds: ScreenLayout = {
+        let oneThird: CGFloat = 1.0 / 3.0
+        let twoThirds: CGFloat = 2.0 / 3.0
+        return ScreenLayout(id: "thirds", name: "Thirds", zones: [
+            LayoutZone(id: "firstThird", index: 0, displayName: "Left Third", symbolName: "rectangle.leadingthird.inset.filled", x: 0, y: 0, width: oneThird, height: 1),
+            LayoutZone(id: "centerThird", index: 1, displayName: "Center Third", symbolName: "rectangle.center.inset.filled", x: oneThird, y: 0, width: oneThird, height: 1),
+            LayoutZone(id: "lastThird", index: 2, displayName: "Right Third", symbolName: "rectangle.trailingthird.inset.filled", x: twoThirds, y: 0, width: 1 - twoThirds, height: 1),
+        ])
+    }()
+
+    public static let quadrants = ScreenLayout(id: "quadrants", name: "Quadrants", zones: [
+        LayoutZone(id: "topLeft", index: 0, displayName: "Top Left", symbolName: "rectangle.inset.topleft.filled", x: 0, y: 0, width: 0.5, height: 0.5),
+        LayoutZone(id: "topRight", index: 1, displayName: "Top Right", symbolName: "rectangle.inset.topright.filled", x: 0.5, y: 0, width: 0.5, height: 0.5),
+        LayoutZone(id: "bottomLeft", index: 2, displayName: "Bottom Left", symbolName: "rectangle.inset.bottomleft.filled", x: 0, y: 0.5, width: 0.5, height: 0.5),
+        LayoutZone(id: "bottomRight", index: 3, displayName: "Bottom Right", symbolName: "rectangle.inset.bottomright.filled", x: 0.5, y: 0.5, width: 0.5, height: 0.5),
+    ])
 }
 
 /// A single globally numbered zone (`1`, `2`, `3`, …) bound to a concrete connected display.
@@ -148,7 +140,7 @@ public enum WorkspaceZoneMap {
     /// Sorts displays physically left-to-right (then top-to-bottom) and numbers every display's zones sequentially.
     public static func build(
         displays: [DisplayInfo],
-        layoutForDisplay: (DisplayInfo) -> ScreenLayoutPreset
+        layoutForDisplay: (DisplayInfo) -> ScreenLayout
     ) -> [WorkspaceZone] {
         let ordered = displays.sorted { lhs, rhs in
             if lhs.frame.minX != rhs.frame.minX {
@@ -184,7 +176,7 @@ public enum WorkspaceZoneMap {
     }
 }
 
-/// Concrete placement destination: either a specific zone in a `ScreenLayoutPreset` or Fullscreen.
+/// Concrete placement destination: either a specific zone in a `ScreenLayout` or Fullscreen.
 public enum SnapTarget: Equatable, Sendable, Hashable {
     case zone(LayoutZone)
     case fullscreen
@@ -206,13 +198,13 @@ public enum SnapTarget: Equatable, Sendable, Hashable {
 
 /// Pure zone classifier for Option + titlebar drag snapping (AX coordinates: +Y down).
 public enum DragSnapZone {
-    /// Classifies `cursor` using the display's `ScreenLayoutPreset`:
+    /// Classifies `cursor` using the display's `ScreenLayout`:
     /// - Pushing the cursor up into the menu bar (`cursor.y < visibleFrame.minY`) selects `.fullscreen`.
     /// - Anywhere inside the usable screen selects the layout zone containing `cursor` (or nearest zone center).
     public static func target(
         for cursor: CGPoint,
         in visibleFrame: CGRect,
-        layout: ScreenLayoutPreset
+        layout: ScreenLayout
     ) -> SnapTarget {
         if cursor.y < visibleFrame.minY {
             return .fullscreen
@@ -241,13 +233,13 @@ public enum DragSnapZone {
 /// Resolves keyboard snap actions (`leftHalf` / `rightHalf` / `fullscreen`) strictly on the window's current monitor.
 public enum LayoutNavigation {
     /// - On 1-zone layouts (Fullscreen): always `.fullscreen`.
-    /// - On 2-zone layouts (Halves, Two-Thirds Left/Right): `leftHalf` -> Zone 0, `rightHalf` -> Zone 1.
+    /// - On 2-zone layouts (Halves, Two-Thirds Left/Right, or a saved two-zone layout): `leftHalf` -> Zone 0, `rightHalf` -> Zone 1.
     /// - On 3+ zone layouts (Thirds, Quadrants): cycles backwards/forwards through zones on that monitor.
     public static func resolveTarget(
         for action: SnapAction,
         currentFrame: CGRect,
         in visibleFrame: CGRect,
-        layout: ScreenLayoutPreset,
+        layout: ScreenLayout,
         edgeTolerance: CGFloat = 28,
         heightTolerance: CGFloat = 44
     ) -> SnapTarget {

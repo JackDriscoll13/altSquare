@@ -70,13 +70,13 @@ final class ShortcutStore {
         save()
     }
 
-    func setScreenLayout(_ layout: ScreenLayoutPreset, forDisplayID displayID: String) {
+    func setScreenLayout(_ layout: ScreenLayout, forDisplayID displayID: String) {
         bindings = bindings.settingScreenLayout(layout, forDisplayID: displayID)
         save()
     }
 
     /// Changes a screen's layout in any remembered setup, connected or not.
-    func setScreenLayout(_ layout: ScreenLayoutPreset, forDisplayID displayID: String, inSetupWithKey key: String) {
+    func setScreenLayout(_ layout: ScreenLayout, forDisplayID displayID: String, inSetupWithKey key: String) {
         bindings = bindings.settingScreenLayout(layout, forDisplayID: displayID, inSetupWithKey: key)
         save()
     }

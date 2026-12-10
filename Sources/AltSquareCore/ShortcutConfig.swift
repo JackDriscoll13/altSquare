@@ -150,7 +150,8 @@ public struct SetupScreen: Codable, Equatable, Sendable, Hashable {
     /// Stable screen identity (`DisplayInfo.id`), the same every time this screen is connected.
     public let id: String
     public var name: String
-    public var layout: ScreenLayoutPreset
+    /// Id of the layout chosen for this screen, built in or saved. Resolve it with `ShortcutBindings.layout(withID:)`.
+    public var layoutID: String
     /// Screen size in points as last seen, so setups can be drawn to scale even when not connected.
     public var pointWidth: Double?
     public var pointHeight: Double?
@@ -158,15 +159,25 @@ public struct SetupScreen: Codable, Equatable, Sendable, Hashable {
     public init(
         id: String,
         name: String,
-        layout: ScreenLayoutPreset,
+        layoutID: String,
         pointWidth: Double? = nil,
         pointHeight: Double? = nil
     ) {
         self.id = id
         self.name = name
-        self.layout = layout
+        self.layoutID = layoutID
         self.pointWidth = pointWidth
         self.pointHeight = pointHeight
+    }
+
+    /// The layout id is stored as `layout`, where older settings kept a built-in layout's name
+    /// (`"halves"` etc.). Built-in ids are those same names, so older settings load unchanged.
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case layoutID = "layout"
+        case pointWidth
+        case pointHeight
     }
 
     /// Size to draw this screen at, falling back to a generic 16:10 screen when the size is unknown.
@@ -230,9 +241,11 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var currentSetupKey: String?
     /// Names the user has given to screens, keyed by screen identity. Used wherever a screen is shown.
     public var screenNicknames: [String: String]
+    /// Layouts the user made, listed after the built-in ones.
+    public var savedLayouts: [ScreenLayout]
 
-    /// Layout given to a screen that has never been seen in any setup.
-    public static let defaultScreenLayout: ScreenLayoutPreset = .halves
+    /// Layout given to a screen that has never been seen in any setup, or whose layout no longer exists.
+    public static let defaultScreenLayout: ScreenLayout = .halves
 
     public init(
         snapShortcuts: [SnapAction: KeyShortcut],
@@ -240,7 +253,8 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         switcherLayout: SwitcherLayout = .horizontalThumbnails,
         setups: [ScreenSetup] = [],
         currentSetupKey: String? = nil,
-        screenNicknames: [String: String] = [:]
+        screenNicknames: [String: String] = [:],
+        savedLayouts: [ScreenLayout] = []
     ) {
         self.snapShortcuts = snapShortcuts
         self.throwModifier = throwModifier
@@ -248,6 +262,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         self.setups = setups
         self.currentSetupKey = currentSetupKey
         self.screenNicknames = screenNicknames
+        self.savedLayouts = savedLayouts
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -257,6 +272,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         case setups
         case currentSetupKey
         case screenNicknames
+        case savedLayouts
     }
 
     public init(from decoder: Decoder) throws {
@@ -267,6 +283,9 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         setups = try container.decodeIfPresent([ScreenSetup].self, forKey: .setups) ?? []
         currentSetupKey = try container.decodeIfPresent(String.self, forKey: .currentSetupKey)
         screenNicknames = try container.decodeIfPresent([String: String].self, forKey: .screenNicknames) ?? [:]
+        // A saved layout that reuses a built-in id, or has no zones, is ignored rather than trusted.
+        savedLayouts = (try container.decodeIfPresent([ScreenLayout].self, forKey: .savedLayouts) ?? [])
+            .filter { !$0.isBuiltIn && !$0.zones.isEmpty }
     }
 
     public static let defaults = ShortcutBindings(
@@ -341,14 +360,31 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Every layout a screen can use: the built-in ones, then the saved ones.
+    public var allLayouts: [ScreenLayout] {
+        ScreenLayout.builtIns + savedLayouts
+    }
+
+    /// Looks a layout up by id. An id that no longer exists gives `defaultScreenLayout`.
+    public func layout(withID id: String) -> ScreenLayout {
+        ScreenLayout.builtIn(withID: id)
+            ?? savedLayouts.first { $0.id == id }
+            ?? Self.defaultScreenLayout
+    }
+
+    /// The layout a remembered screen uses.
+    public func layout(for screen: SetupScreen) -> ScreenLayout {
+        layout(withID: screen.layoutID)
+    }
+
     /// Returns the layout for `displayID` in the current setup.
-    public func screenLayout(forDisplayID displayID: String?) -> ScreenLayoutPreset {
+    public func screenLayout(forDisplayID displayID: String?) -> ScreenLayout {
         guard let displayID,
               let screen = currentSetup?.screens.first(where: { $0.id == displayID })
         else {
             return Self.defaultScreenLayout
         }
-        return screen.layout
+        return layout(for: screen)
     }
 
     /// Makes the given connected screens the current setup.
@@ -364,41 +400,41 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         if let index = copy.setups.firstIndex(where: { $0.key == key }) {
             let existing = copy.setups[index]
             copy.setups[index].screens = connected.map { item in
-                let layout = existing.screens.first { $0.id == item.id }?.layout ?? Self.defaultScreenLayout
-                return Self.makeScreen(item, layout: layout)
+                let layoutID = existing.screens.first { $0.id == item.id }?.layoutID ?? Self.defaultScreenLayout.id
+                return Self.makeScreen(item, layoutID: layoutID)
             }
             return copy
         }
 
         let previous = currentSetup
         let screens = connected.map { item in
-            let inherited = previous?.screens.first { $0.id == item.id }?.layout
-                ?? setups.reversed().lazy.compactMap { $0.screens.first { $0.id == item.id }?.layout }.first
-            return Self.makeScreen(item, layout: inherited ?? Self.defaultScreenLayout)
+            let inherited = previous?.screens.first { $0.id == item.id }?.layoutID
+                ?? setups.reversed().lazy.compactMap { $0.screens.first { $0.id == item.id }?.layoutID }.first
+            return Self.makeScreen(item, layoutID: inherited ?? Self.defaultScreenLayout.id)
         }
         copy.setups.append(ScreenSetup(screens: screens))
         return copy
     }
 
-    private static func makeScreen(_ connected: ConnectedScreen, layout: ScreenLayoutPreset) -> SetupScreen {
+    private static func makeScreen(_ connected: ConnectedScreen, layoutID: String) -> SetupScreen {
         SetupScreen(
             id: connected.id,
             name: connected.name,
-            layout: layout,
+            layoutID: layoutID,
             pointWidth: connected.size.map { Double($0.width) },
             pointHeight: connected.size.map { Double($0.height) }
         )
     }
 
-    /// Assigns `preset` to a screen in the current setup only; other setups are left alone.
-    public func settingScreenLayout(_ preset: ScreenLayoutPreset, forDisplayID displayID: String) -> ShortcutBindings {
+    /// Assigns `layout` to a screen in the current setup only; other setups are left alone.
+    public func settingScreenLayout(_ layout: ScreenLayout, forDisplayID displayID: String) -> ShortcutBindings {
         guard let currentSetupKey else { return self }
-        return settingScreenLayout(preset, forDisplayID: displayID, inSetupWithKey: currentSetupKey)
+        return settingScreenLayout(layout, forDisplayID: displayID, inSetupWithKey: currentSetupKey)
     }
 
-    /// Assigns `preset` to a screen in a specific remembered setup (connected or not).
+    /// Assigns `layout` to a screen in a specific remembered setup (connected or not).
     public func settingScreenLayout(
-        _ preset: ScreenLayoutPreset,
+        _ layout: ScreenLayout,
         forDisplayID displayID: String,
         inSetupWithKey key: String
     ) -> ShortcutBindings {
@@ -408,7 +444,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         else {
             return self
         }
-        copy.setups[setupIndex].screens[screenIndex].layout = preset
+        copy.setups[setupIndex].screens[screenIndex].layoutID = layout.id
         return copy
     }
 
