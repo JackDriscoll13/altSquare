@@ -92,8 +92,14 @@ final class LayoutWireframeView: NSView {
 final class SetupListRowView: ClickableView {
     static let rowHeight: CGFloat = 28
 
-    private let titleLabel = NSTextField(labelWithString: "")
+    var onRename: ((String) -> Void)?
+    var onForget: (() -> Void)?
+
+    private let titleLabel = RenamableLabel(frame: .zero)
     private let connectedDot = NSView()
+    private var automaticName = ""
+    private var hasCustomName = false
+    private var isConnected = false
 
     init() {
         super.init(frame: .zero)
@@ -102,7 +108,7 @@ final class SetupListRowView: ClickableView {
 
         titleLabel.font = NSFont.systemFont(ofSize: 12.5)
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
+        titleLabel.onRename = { [weak self] name in self?.onRename?(name) }
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -133,16 +139,62 @@ final class SetupListRowView: ClickableView {
         fatalError("init(coder:) is not supported")
     }
 
-    func configure(title: String, isConnected: Bool, isSelected: Bool) {
+    /// `automaticName` is the name built from the setup's screens; it differs from `title` once renamed.
+    func configure(title: String, automaticName: String, isConnected: Bool, isSelected: Bool) {
+        self.automaticName = automaticName
+        self.hasCustomName = title != automaticName
+        self.isConnected = isConnected
         if titleLabel.stringValue != title {
             titleLabel.stringValue = title
-            toolTip = title
         }
+        toolTip = hasCustomName ? "\(title): \(automaticName)" : title
         titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: isSelected ? .medium : .regular)
         connectedDot.isHidden = !isConnected
         layer?.backgroundColor = isSelected
             ? NSColor.labelColor.withAlphaComponent(0.10).cgColor
             : NSColor.clear.cgColor
+    }
+
+    /// Right-click: rename, go back to the automatic name, or forget the setup.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let contextMenu = NSMenu()
+        contextMenu.autoenablesItems = false
+
+        let renameItem = NSMenuItem(title: "Rename…", action: #selector(renameFromMenu), keyEquivalent: "")
+        renameItem.target = self
+        contextMenu.addItem(renameItem)
+
+        if hasCustomName {
+            let resetItem = NSMenuItem(
+                title: "Use “\(automaticName)”",
+                action: #selector(resetNameFromMenu),
+                keyEquivalent: ""
+            )
+            resetItem.target = self
+            contextMenu.addItem(resetItem)
+        }
+
+        contextMenu.addItem(.separator())
+        let forgetItem = NSMenuItem(title: "Forget Setup", action: #selector(forgetFromMenu), keyEquivalent: "")
+        forgetItem.target = self
+        forgetItem.isEnabled = !isConnected
+        if isConnected {
+            forgetItem.toolTip = "The connected setup can't be forgotten."
+        }
+        contextMenu.addItem(forgetItem)
+        return contextMenu
+    }
+
+    @objc private func renameFromMenu() {
+        titleLabel.beginRenaming()
+    }
+
+    @objc private func resetNameFromMenu() {
+        onRename?("")
+    }
+
+    @objc private func forgetFromMenu() {
+        onForget?()
     }
 }
 

@@ -42,6 +42,10 @@ For example, with a laptop on Fullscreen and an external monitor on Halves, `1` 
 
 In **Settings… → Screen Layouts**, double-click the name under a screen (or right-click the screen and choose **Rename…**) and type a new one, such as "Laptop" or "Monitor". The name is used in the menu bar and in setup names ("Laptop + Monitor"), and stays with that screen in every setup. Clear the name to go back to the one macOS reports.
 
+**Naming or forgetting a setup**
+
+Right-click a setup in the list (or double-click its name) to rename it, for example "Desk". Without a name, a setup is called after its screens. **Forget Setup** removes a setup you no longer use, such as a projector you connected once; the setup that is connected now can't be forgotten.
+
 ## Default Shortcuts, Window Throw & Switcher
 
 Snap shortcuts, the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be changed in **Settings… → Shortcuts & Switcher**.

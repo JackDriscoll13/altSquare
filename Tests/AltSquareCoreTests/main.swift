@@ -472,6 +472,53 @@ run("Screen nicknames replace system names everywhere, follow the screen across 
     expectEqual(loaded.enteringSetup(screens: [monitor]).displayName(for: loaded.setups[0]), "Monitor")
 }
 
+run("Setups can be named and forgotten; the connected setup stays, and orphaned nicknames go with a forgotten setup") {
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Retina Display")
+    let monitor = ConnectedScreen(id: "monitor", name: "LS32FG51x")
+    let projector = ConnectedScreen(id: "projector", name: "EPSON PJ")
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [laptop, projector])
+    cfg = cfg.settingNickname("Projector", forScreenID: "projector", systemName: "EPSON PJ")
+    cfg = cfg.settingNickname("Laptop", forScreenID: "laptop", systemName: "Built-in Retina Display")
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+    let deskKey = ScreenSetup.key(forScreenIDs: ["laptop", "monitor"])
+    let talkKey = ScreenSetup.key(forScreenIDs: ["laptop", "projector"])
+
+    // Naming
+    cfg = cfg.settingSetupName(" Desk ", forSetupWithKey: deskKey)
+    expectEqual(cfg.displayName(for: cfg.currentSetup!), "Desk")
+    expectEqual(cfg.automaticName(for: cfg.currentSetup!), "Laptop + LS32FG51x")
+    expectEqual(cfg.currentSetupKey, deskKey, "naming a setup does not change which setup it is")
+    cfg = cfg.settingScreenLayout(.thirds, forDisplayID: "monitor")
+    cfg = cfg.enteringSetup(screens: [monitor, laptop])
+    expectEqual(cfg.displayName(for: cfg.currentSetup!), "Desk", "the name survives reconnecting")
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .thirds)
+
+    // Clearing, or typing the automatic name, goes back to automatic
+    cfg = cfg.settingSetupName("", forSetupWithKey: deskKey)
+    expectEqual(cfg.currentSetup?.customName, nil)
+    cfg = cfg.settingSetupName("LS32FG51x + Laptop", forSetupWithKey: deskKey)
+    expectEqual(cfg.currentSetup?.customName, nil)
+
+    // Forgetting
+    let beforeForget = cfg
+    cfg = cfg.forgettingSetup(withKey: deskKey)
+    expectEqual(cfg, beforeForget, "the connected setup cannot be forgotten")
+    cfg = cfg.forgettingSetup(withKey: talkKey)
+    expectEqual(cfg.setups.map(\.key), [deskKey])
+    expectEqual(cfg.screenNicknames["projector"], nil, "nickname of a screen in no setup is dropped")
+    expectEqual(cfg.screenNicknames["laptop"], "Laptop", "nickname of a screen still in use is kept")
+    expectEqual(cfg.forgettingSetup(withKey: "nope"), cfg, "unknown key is a no-op")
+
+    // A forgotten setup starts fresh if its screens come back
+    cfg = cfg.enteringSetup(screens: [laptop, projector])
+    expectEqual(cfg.screenName(forID: "projector", systemName: "EPSON PJ"), "EPSON PJ")
+
+    // Custom names survive a save/load round trip
+    cfg = cfg.settingSetupName("Talks", forSetupWithKey: talkKey)
+    let data = try! JSONEncoder().encode(cfg)
+    expectEqual(try! JSONDecoder().decode(ShortcutBindings.self, from: data), cfg)
+}
+
 print("Summary: \(passedCount) assertions passed, \(failedCount) failed.")
 if failedCount > 0 {
     exit(1)

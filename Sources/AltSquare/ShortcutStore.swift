@@ -88,6 +88,20 @@ final class ShortcutStore {
         save()
     }
 
+    func setSetupName(_ name: String?, forSetupWithKey key: String) {
+        let updated = bindings.settingSetupName(name, forSetupWithKey: key)
+        guard updated != bindings else { return }
+        bindings = updated
+        save()
+    }
+
+    func forgetSetup(withKey key: String) {
+        let updated = bindings.forgettingSetup(withKey: key)
+        guard updated != bindings else { return }
+        bindings = updated
+        save()
+    }
+
     /// Points the bindings at the setup matching the connected screens, creating it the first time it is seen.
     func syncCurrentSetup() {
         let screens = DisplayProvider.currentDisplays().map {

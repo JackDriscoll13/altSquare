@@ -465,6 +465,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                         self.selectedSetupKey = key
                         self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
                     }
+                    row.onRename = { [weak self] name in
+                        guard let self else { return }
+                        self.shortcutStore.setSetupName(name, forSetupWithKey: key)
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                    row.onForget = { [weak self] in
+                        guard let self else { return }
+                        self.shortcutStore.forgetSetup(withKey: key)
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
                     list.addArrangedSubview(row)
                     row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
                     return (key: key, row: row)
@@ -473,6 +483,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             for (item, entry) in zip(setups, setupRows) {
                 entry.row.configure(
                     title: bindings.displayName(for: item),
+                    automaticName: bindings.automaticName(for: item),
                     isConnected: item.key == bindings.currentSetupKey,
                     isSelected: item.key == selectedSetupKey
                 )

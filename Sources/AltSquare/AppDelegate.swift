@@ -107,7 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let names = displays.map { bindings.screenName(forID: $0.id, systemName: $0.name) }
 
         if !displays.isEmpty {
-            menu.addItem(.sectionHeader(title: names.joined(separator: " + ")))
+            let header = bindings.currentSetup.map { bindings.displayName(for: $0) }
+                ?? names.joined(separator: " + ")
+            menu.addItem(.sectionHeader(title: header))
         }
 
         for (display, name) in zip(displays, names) {

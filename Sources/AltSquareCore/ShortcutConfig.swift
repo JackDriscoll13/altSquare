@@ -195,9 +195,12 @@ public struct ConnectedScreen: Equatable, Sendable {
 /// each with its own layout. Screens are kept in left-to-right order as last seen.
 public struct ScreenSetup: Codable, Equatable, Sendable, Hashable {
     public var screens: [SetupScreen]
+    /// A name the user gave this setup (e.g. "Desk"). When nil the name is built from its screens.
+    public var customName: String?
 
-    public init(screens: [SetupScreen]) {
+    public init(screens: [SetupScreen], customName: String? = nil) {
         self.screens = screens
+        self.customName = customName
     }
 
     /// Identifies a setup by which screens are connected, regardless of their arrangement.
@@ -290,11 +293,40 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         return systemName.isEmpty ? "Display" : systemName
     }
 
-    /// The name to show for a setup, built from its screens' names in left-to-right order.
+    /// The name to show for a setup: the user's name for it if they gave one, else `automaticName`.
     public func displayName(for setup: ScreenSetup) -> String {
+        if let customName = setup.customName, !customName.isEmpty {
+            return customName
+        }
+        return automaticName(for: setup)
+    }
+
+    /// A setup's name built from its screens' names in left-to-right order.
+    public func automaticName(for setup: ScreenSetup) -> String {
         setup.screens
             .map { screenName(forID: $0.id, systemName: $0.name) }
             .joined(separator: " + ")
+    }
+
+    /// Names a setup. An empty name, or one equal to the automatic name, removes the custom name.
+    public func settingSetupName(_ name: String?, forSetupWithKey key: String) -> ShortcutBindings {
+        var copy = self
+        guard let index = copy.setups.firstIndex(where: { $0.key == key }) else { return self }
+        let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isAutomatic = trimmed.isEmpty || trimmed == automaticName(for: copy.setups[index])
+        copy.setups[index].customName = isAutomatic ? nil : trimmed
+        return copy
+    }
+
+    /// Forgets a remembered setup and its layouts. The connected setup cannot be forgotten.
+    /// Nicknames of screens that no longer appear in any setup are dropped with it.
+    public func forgettingSetup(withKey key: String) -> ShortcutBindings {
+        guard key != currentSetupKey, setups.contains(where: { $0.key == key }) else { return self }
+        var copy = self
+        copy.setups.removeAll { $0.key == key }
+        let remainingIDs = Set(copy.setups.flatMap { $0.screens.map(\.id) })
+        copy.screenNicknames = copy.screenNicknames.filter { remainingIDs.contains($0.key) }
+        return copy
     }
 
     /// Gives a screen a nickname. An empty name, or one equal to the system's, removes the nickname.
