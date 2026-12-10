@@ -22,7 +22,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private var setupListStack: NSStackView?
     private var screenTilesStack: NSStackView?
-    private var setupNoteLabel: NSTextField?
     private var selectedSetupKey: String?
     private var screenObserver: NSObjectProtocol?
 
@@ -36,7 +35,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
 
     private static let windowWidth: CGFloat = 640
-    private static let layoutsHeight: CGFloat = 400
+    private static let layoutsHeight: CGFloat = 370
     private static let setupListWidth: CGFloat = 170
     private static let maxTileHeight: CGFloat = 120
     private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
@@ -199,15 +198,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             tilesRow.heightAnchor.constraint(equalToConstant: Self.maxTileHeight + 60),
         ])
 
-        let note = NSTextField(wrappingLabelWithString: "")
-        note.font = NSFont.systemFont(ofSize: 11.5)
-        note.textColor = .secondaryLabelColor
-        note.preferredMaxLayoutWidth = Self.detailWidth
-        setupNoteLabel = note
-
-        note.alignment = .center
-
-        let detail = NSStackView(views: [tilesRow, note])
+        let detail = NSStackView(views: [tilesRow])
         detail.orientation = .vertical
         detail.alignment = .centerX
         detail.spacing = 22
@@ -511,14 +502,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 tiles.addArrangedSubview(tile)
                 nextNumber += screen.layout.zones.count
             }
-        }
-
-        if setup == nil {
-            setupNoteLabel?.stringValue = "No screens found."
-        } else if selectedSetupKey == bindings.currentSetupKey {
-            setupNoteLabel?.stringValue = "These screens are connected now. Changes apply right away."
-        } else {
-            setupNoteLabel?.stringValue = "Not connected. Changes apply the next time these screens are connected."
         }
     }
 
