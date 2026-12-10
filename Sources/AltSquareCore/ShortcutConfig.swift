@@ -377,6 +377,61 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         layout(withID: screen.layoutID)
     }
 
+    /// A name for the next saved layout that no layout uses yet: "Layout 1", "Layout 2", …
+    public var suggestedLayoutName: String {
+        let taken = Set(allLayouts.map(\.name))
+        var number = savedLayouts.count + 1
+        while taken.contains("Layout \(number)") {
+            number += 1
+        }
+        return "Layout \(number)"
+    }
+
+    /// Saves a new layout with the same zones as `source`. Returns the new layout too, so it can be
+    /// assigned to a screen. An empty name gives `suggestedLayoutName`.
+    public func addingSavedLayout(
+        named name: String,
+        copying source: ScreenLayout,
+        id: String = "custom-" + UUID().uuidString
+    ) -> (bindings: ShortcutBindings, layout: ScreenLayout) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let layout = ScreenLayout(id: id, name: trimmed.isEmpty ? suggestedLayoutName : trimmed, zones: source.zones)
+        guard !layout.isBuiltIn, !savedLayouts.contains(where: { $0.id == id }) else {
+            return (self, source)
+        }
+        var copy = self
+        copy.savedLayouts.append(layout)
+        return (copy, layout)
+    }
+
+    /// Renames a saved layout. Built-in layouts and empty names are left alone.
+    public func renamingSavedLayout(withID id: String, to name: String) -> ShortcutBindings {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = savedLayouts.firstIndex(where: { $0.id == id }) else { return self }
+        var copy = self
+        copy.savedLayouts[index].name = trimmed
+        return copy
+    }
+
+    /// Deletes a saved layout. Screens using it, in any setup, go back to `defaultScreenLayout`.
+    public func deletingSavedLayout(withID id: String) -> ShortcutBindings {
+        guard savedLayouts.contains(where: { $0.id == id }) else { return self }
+        var copy = self
+        copy.savedLayouts.removeAll { $0.id == id }
+        for setupIndex in copy.setups.indices {
+            for screenIndex in copy.setups[setupIndex].screens.indices
+            where copy.setups[setupIndex].screens[screenIndex].layoutID == id {
+                copy.setups[setupIndex].screens[screenIndex].layoutID = Self.defaultScreenLayout.id
+            }
+        }
+        return copy
+    }
+
+    /// How many screens, across all setups, use the layout with this id.
+    public func screenCount(usingLayoutWithID id: String) -> Int {
+        setups.reduce(0) { $0 + $1.screens.filter { $0.layoutID == id }.count }
+    }
+
     /// Returns the layout for `displayID` in the current setup.
     public func screenLayout(forDisplayID displayID: String?) -> ScreenLayout {
         guard let displayID,

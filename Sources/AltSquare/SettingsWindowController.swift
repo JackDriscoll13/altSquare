@@ -25,6 +25,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var setupRows: [(key: String, row: SetupListRowView)] = []
     private var renderedSetup: ScreenSetup?
     private var renderedNicknames: [String: String] = [:]
+    private var renderedSavedLayouts: [ScreenLayout] = []
     private var selectedSetupKey: String?
     private var screenObserver: NSObjectProtocol?
 
@@ -493,9 +494,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // Zones are numbered continuously across the setup's screens, left to right.
         // The screen outlines are rebuilt only when the setup being shown actually changed.
         if let tiles = screenTilesStack,
-           setup != renderedSetup || bindings.screenNicknames != renderedNicknames {
+           setup != renderedSetup || bindings.screenNicknames != renderedNicknames
+            || bindings.savedLayouts != renderedSavedLayouts {
             renderedSetup = setup
             renderedNicknames = bindings.screenNicknames
+            renderedSavedLayouts = bindings.savedLayouts
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let screens = setup?.screens ?? []
             // One scale for every screen, so tiles keep their real relative sizes. Narrow screens still
@@ -521,16 +524,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 let tile = ScreenTileView(
                     screen: screen,
                     layout: layout,
-                    layouts: ScreenLayout.builtIns,
+                    layouts: bindings.allLayouts,
                     displayName: bindings.screenName(forID: screen.id, systemName: screen.name),
                     startingZoneNumber: nextNumber,
                     wireframeSize: CGSize(
                         width: (screen.drawingSize.width * scale).rounded(),
                         height: (screen.drawingSize.height * scale).rounded()
                     ),
-                    onSelectLayout: { [weak self] layout in
+                    onLayoutAction: { [weak self] action in
                         guard let self, let setupKey else { return }
-                        self.shortcutStore.setScreenLayout(layout, forDisplayID: screenID, inSetupWithKey: setupKey)
+                        LayoutActions.perform(action, displayID: screenID, setupKey: setupKey, store: self.shortcutStore)
                         self.refreshUI()
                     },
                     onRename: { [weak self] newName in

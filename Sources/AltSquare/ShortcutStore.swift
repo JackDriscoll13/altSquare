@@ -81,6 +81,29 @@ final class ShortcutStore {
         save()
     }
 
+    /// Saves a new layout with the same zones as `source` and returns it.
+    func addSavedLayout(named name: String, copying source: ScreenLayout) -> ScreenLayout {
+        let result = bindings.addingSavedLayout(named: name, copying: source)
+        bindings = result.bindings
+        save()
+        return result.layout
+    }
+
+    func renameSavedLayout(withID id: String, to name: String) {
+        let updated = bindings.renamingSavedLayout(withID: id, to: name)
+        guard updated != bindings else { return }
+        bindings = updated
+        save()
+    }
+
+    /// Deletes a saved layout; screens using it go back to Halves.
+    func deleteSavedLayout(withID id: String) {
+        let updated = bindings.deletingSavedLayout(withID: id)
+        guard updated != bindings else { return }
+        bindings = updated
+        save()
+    }
+
     func setNickname(_ nickname: String?, forScreenID id: String, systemName: String) {
         let updated = bindings.settingNickname(nickname, forScreenID: id, systemName: systemName)
         guard updated != bindings else { return }

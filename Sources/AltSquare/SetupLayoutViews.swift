@@ -275,8 +275,10 @@ final class RenamableLabel: NSTextField, NSTextFieldDelegate {
 /// One screen of a setup: its outline drawn to scale, its name, and a menu to choose its layout.
 @MainActor
 final class ScreenTileView: NSView {
-    private let layouts: [ScreenLayout]
-    private let onSelectLayout: (ScreenLayout) -> Void
+    private let onLayoutAction: (LayoutMenuAction) -> Void
+    private let layoutMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var layoutMenuItems: LayoutMenuItems?
+    private var currentLayoutItem: NSMenuItem?
     private let onRename: (String) -> Void
     private let nameLabel = RenamableLabel(frame: .zero)
 
@@ -287,11 +289,10 @@ final class ScreenTileView: NSView {
         displayName: String,
         startingZoneNumber: Int,
         wireframeSize: CGSize,
-        onSelectLayout: @escaping (ScreenLayout) -> Void,
+        onLayoutAction: @escaping (LayoutMenuAction) -> Void,
         onRename: @escaping (String) -> Void
     ) {
-        self.layouts = layouts
-        self.onSelectLayout = onSelectLayout
+        self.onLayoutAction = onLayoutAction
         self.onRename = onRename
         super.init(frame: .zero)
 
@@ -308,18 +309,25 @@ final class ScreenTileView: NSView {
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let layoutMenu = NSPopUpButton(frame: .zero, pullsDown: false)
         layoutMenu.controlSize = .small
         layoutMenu.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        // Items are added one by one: `addItems(withTitles:)` drops layouts that share a name.
-        for option in layouts {
-            layoutMenu.menu?.addItem(NSMenuItem(title: option.displayName, action: nil, keyEquivalent: ""))
+        // The menu's items carry their own actions; the pop-up only shows which layout is in use.
+        let items = LayoutMenuItems { [weak self] action in
+            guard let self else { return }
+            self.onLayoutAction(action)
+            // New, Rename and Delete are not layouts: if nothing changed (say the dialog was
+            // cancelled) the pop-up must go back to showing the layout in use.
+            if let currentLayoutItem = self.currentLayoutItem {
+                self.layoutMenu.select(currentLayoutItem)
+            }
         }
-        if let index = layouts.firstIndex(where: { $0.id == layout.id }) {
-            layoutMenu.selectItem(at: index)
+        layoutMenuItems = items
+        if let menu = layoutMenu.menu {
+            currentLayoutItem = items.fill(menu, layouts: layouts, current: layout, showsThumbnails: false, checksCurrent: false)
         }
-        layoutMenu.target = self
-        layoutMenu.action = #selector(layoutMenuChanged(_:))
+        if let currentLayoutItem {
+            layoutMenu.select(currentLayoutItem)
+        }
         layoutMenu.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(wireframe)
@@ -376,10 +384,5 @@ final class ScreenTileView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
-    }
-
-    @objc private func layoutMenuChanged(_ sender: NSPopUpButton) {
-        guard layouts.indices.contains(sender.indexOfSelectedItem) else { return }
-        onSelectLayout(layouts[sender.indexOfSelectedItem])
     }
 }

@@ -544,6 +544,51 @@ run("Layouts are values: built-ins keep their old ids, old settings load, and a 
     expectEqual(filtered.layout(withID: "halves"), .halves)
 }
 
+run("Saved layouts can be added as a copy, renamed and deleted; deleting sends screens back to Halves") {
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Display")
+    let monitor = ConnectedScreen(id: "monitor", name: "Studio Display")
+    var cfg = ShortcutBindings.defaults.enteringSetup(screens: [laptop, monitor])
+    cfg = cfg.settingScreenLayout(.thirds, forDisplayID: "monitor")
+    expectEqual(cfg.suggestedLayoutName, "Layout 1")
+
+    // A new layout starts as a copy of what the screen is using
+    let added = cfg.addingSavedLayout(named: "  Coding  ", copying: cfg.screenLayout(forDisplayID: "monitor"), id: "custom-a")
+    cfg = added.bindings.settingScreenLayout(added.layout, forDisplayID: "monitor")
+    expectEqual(added.layout.name, "Coding")
+    expectEqual(added.layout.zones, ScreenLayout.thirds.zones)
+    expectEqual(added.layout.isBuiltIn, false)
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor").id, "custom-a")
+    expectEqual(cfg.allLayouts.map(\.name).suffix(2), ["Quadrants", "Coding"])
+
+    // An empty name gets the suggestion; ids that clash are refused
+    let second = cfg.addingSavedLayout(named: "", copying: .halves, id: "custom-b")
+    cfg = second.bindings
+    expectEqual(second.layout.name, "Layout 2")
+    expectEqual(cfg.suggestedLayoutName, "Layout 3")
+    expectEqual(cfg.addingSavedLayout(named: "Clash", copying: .halves, id: "custom-a").bindings, cfg)
+    expectEqual(cfg.addingSavedLayout(named: "Clash", copying: .halves, id: "halves").bindings, cfg)
+    expectEqual(cfg.addingSavedLayout(named: "Fresh", copying: .halves).layout.id.hasPrefix("custom-"), true)
+
+    // Renaming: saved layouts only, and never to nothing
+    cfg = cfg.renamingSavedLayout(withID: "custom-a", to: " Writing ")
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor").name, "Writing")
+    expectEqual(cfg.renamingSavedLayout(withID: "custom-a", to: "   "), cfg)
+    expectEqual(cfg.renamingSavedLayout(withID: "halves", to: "Mine"), cfg)
+
+    // Deleting a layout in use, including in a setup that is not connected
+    cfg = cfg.enteringSetup(screens: [monitor])
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor").id, "custom-a", "inherited by the monitor-only setup")
+    expectEqual(cfg.screenCount(usingLayoutWithID: "custom-a"), 2)
+    cfg = cfg.deletingSavedLayout(withID: "custom-a")
+    expectEqual(cfg.savedLayouts.map(\.id), ["custom-b"])
+    expectEqual(cfg.screenCount(usingLayoutWithID: "custom-a"), 0)
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .halves)
+    cfg = cfg.enteringSetup(screens: [laptop, monitor])
+    expectEqual(cfg.screenLayout(forDisplayID: "monitor"), .halves)
+    expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .halves)
+    expectEqual(cfg.deletingSavedLayout(withID: "halves"), cfg, "built-ins cannot be deleted")
+}
+
 run("Screen nicknames replace system names everywhere, follow the screen across setups, and can be cleared") {
     let laptop = ConnectedScreen(id: "laptop", name: "Built-in Retina Display")
     let monitor = ConnectedScreen(id: "monitor", name: "LS32FG51x")

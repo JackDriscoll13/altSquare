@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var inputMonitor: GlobalInputMonitor!
     private var settingsWindowController: SettingsWindowController!
     private var permissionPollTimer: Timer?
+    /// Owners of the layout items in each screen's submenu; rebuilt with the menu.
+    private var layoutMenuItems: [LayoutMenuItems] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -87,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// plus permission rows when something is missing.
     private func rebuildMenu() {
         menu.removeAllItems()
+        layoutMenuItems.removeAll()
 
         // Permission rows appear only while a permission is missing.
         var needsPermission = false
@@ -130,18 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.attributedTitle = title
 
             let submenu = NSMenu()
-            for preset in ScreenLayout.builtIns {
-                let option = NSMenuItem(
-                    title: preset.displayName,
-                    action: #selector(selectDisplayScreenLayout(_:)),
-                    keyEquivalent: ""
-                )
-                option.image = Self.thumbnail(for: preset)
-                option.representedObject = "\(display.id)|\(preset.id)"
-                option.target = self
-                option.state = (preset.id == assigned.id) ? .on : .off
-                submenu.addItem(option)
+            let displayID = display.id
+            let items = LayoutMenuItems { [weak self] action in
+                guard let self else { return }
+                LayoutActions.perform(action, displayID: displayID, setupKey: nil, store: self.shortcutStore)
             }
+            items.fill(submenu, layouts: bindings.allLayouts, current: assigned, showsThumbnails: true, checksCurrent: true)
+            layoutMenuItems.append(items)
             item.submenu = submenu
             menu.addItem(item)
         }
@@ -171,41 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item)
     }
 
-    /// Small template picture of a layout's zones, tinted by the menu like any other menu icon.
-    private static func thumbnail(for preset: ScreenLayout) -> NSImage {
-        let size = NSSize(width: 22, height: 14)
-        let zones = preset.zones
-        let image = NSImage(size: size, flipped: true) { rect in
-            let outline = rect.insetBy(dx: 0.5, dy: 0.5)
-            NSColor.black.setStroke()
-            let border = NSBezierPath(roundedRect: outline, xRadius: 2.5, yRadius: 2.5)
-            border.lineWidth = 1
-            border.stroke()
-
-            let inner = rect.insetBy(dx: 2, dy: 2)
-            NSColor.black.withAlphaComponent(0.45).setFill()
-            for zone in zones {
-                let frame = zone.frame(in: inner).insetBy(dx: 0.5, dy: 0.5)
-                NSBezierPath(roundedRect: frame, xRadius: 1, yRadius: 1).fill()
-            }
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
     // MARK: - Actions
-
-    @objc private func selectDisplayScreenLayout(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? String else { return }
-        let parts = payload.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              let layout = shortcutStore.bindings.allLayouts.first(where: { $0.id == String(parts[1]) })
-        else {
-            return
-        }
-        shortcutStore.setScreenLayout(layout, forDisplayID: String(parts[0]))
-    }
 
     @objc private func openSettings() {
         settingsWindowController.showWindow(tab: .layouts)
