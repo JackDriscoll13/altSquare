@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Modifier keys supported for customizable shortcuts and Window Throw.
@@ -150,11 +151,43 @@ public struct SetupScreen: Codable, Equatable, Sendable, Hashable {
     public let id: String
     public var name: String
     public var layout: ScreenLayoutPreset
+    /// Screen size in points as last seen, so setups can be drawn to scale even when not connected.
+    public var pointWidth: Double?
+    public var pointHeight: Double?
 
-    public init(id: String, name: String, layout: ScreenLayoutPreset) {
+    public init(
+        id: String,
+        name: String,
+        layout: ScreenLayoutPreset,
+        pointWidth: Double? = nil,
+        pointHeight: Double? = nil
+    ) {
         self.id = id
         self.name = name
         self.layout = layout
+        self.pointWidth = pointWidth
+        self.pointHeight = pointHeight
+    }
+
+    /// Size to draw this screen at, falling back to a generic 16:10 screen when the size is unknown.
+    public var drawingSize: CGSize {
+        guard let pointWidth, let pointHeight, pointWidth > 0, pointHeight > 0 else {
+            return CGSize(width: 1600, height: 1000)
+        }
+        return CGSize(width: pointWidth, height: pointHeight)
+    }
+}
+
+/// A screen that is connected right now, as reported by the system.
+public struct ConnectedScreen: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let size: CGSize?
+
+    public init(id: String, name: String, size: CGSize? = nil) {
+        self.id = id
+        self.name = name
+        self.size = size
     }
 }
 
@@ -258,7 +291,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     /// A setup seen before keeps its layouts (only names and order are refreshed). A setup seen for the
     /// first time starts each screen on the layout it had in the setup being left, else in any other
     /// setup, else `defaultScreenLayout`.
-    public func enteringSetup(screens connected: [(id: String, name: String)]) -> ShortcutBindings {
+    public func enteringSetup(screens connected: [ConnectedScreen]) -> ShortcutBindings {
         var copy = self
         let key = ScreenSetup.key(forScreenIDs: connected.map(\.id))
         copy.currentSetupKey = key
@@ -267,7 +300,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
             let existing = copy.setups[index]
             copy.setups[index].screens = connected.map { item in
                 let layout = existing.screens.first { $0.id == item.id }?.layout ?? Self.defaultScreenLayout
-                return SetupScreen(id: item.id, name: item.name, layout: layout)
+                return Self.makeScreen(item, layout: layout)
             }
             return copy
         }
@@ -276,10 +309,20 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
         let screens = connected.map { item in
             let inherited = previous?.screens.first { $0.id == item.id }?.layout
                 ?? setups.reversed().lazy.compactMap { $0.screens.first { $0.id == item.id }?.layout }.first
-            return SetupScreen(id: item.id, name: item.name, layout: inherited ?? Self.defaultScreenLayout)
+            return Self.makeScreen(item, layout: inherited ?? Self.defaultScreenLayout)
         }
         copy.setups.append(ScreenSetup(screens: screens))
         return copy
+    }
+
+    private static func makeScreen(_ connected: ConnectedScreen, layout: ScreenLayoutPreset) -> SetupScreen {
+        SetupScreen(
+            id: connected.id,
+            name: connected.name,
+            layout: layout,
+            pointWidth: connected.size.map { Double($0.width) },
+            pointHeight: connected.size.map { Double($0.height) }
+        )
     }
 
     /// Assigns `preset` to a screen in the current setup only; other setups are left alone.

@@ -343,8 +343,8 @@ run("ScreenLayoutPreset zones tile flush, DragSnapZone hit-tests all presets, an
 
 run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (e.g. 1=Laptop Full, 2-3=27in Halves)") {
     var cfg = ShortcutBindings.defaults.enteringSetup(screens: [
-        (id: laptopDisplay.id, name: "Laptop"),
-        (id: monitor27.id, name: "Monitor"),
+        ConnectedScreen(id: laptopDisplay.id, name: "Laptop"),
+        ConnectedScreen(id: monitor27.id, name: "Monitor"),
     ])
     cfg = cfg.settingScreenLayout(.fullscreen, forDisplayID: laptopDisplay.id)
     cfg = cfg.settingScreenLayout(.halves, forDisplayID: monitor27.id)
@@ -374,7 +374,7 @@ run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (
     expectEqual(WorkspaceZoneMap.numberRangeLabel(for: monitor27.id, in: zones), "2–3")
 
     // Unplugging 27" monitor collapses smoothly to just laptop's Zone 1
-    cfg = cfg.enteringSetup(screens: [(id: laptopDisplay.id, name: "Laptop")])
+    cfg = cfg.enteringSetup(screens: [ConnectedScreen(id: laptopDisplay.id, name: "Laptop")])
     let laptopOnly = WorkspaceZoneMap.build(displays: [laptopDisplay]) { display in
         cfg.screenLayout(forDisplayID: display.id)
     }
@@ -383,8 +383,8 @@ run("WorkspaceZoneMap numbers zones continuously across displays left-to-right (
 }
 
 run("Screen layouts are remembered per setup: new setups inherit, edits stay local, old setups come back intact") {
-    let laptop = (id: "laptop", name: "Built-in Display")
-    let monitor = (id: "monitor", name: "Studio Display")
+    let laptop = ConnectedScreen(id: "laptop", name: "Built-in Display", size: CGSize(width: 1512, height: 982))
+    let monitor = ConnectedScreen(id: "monitor", name: "Studio Display")
 
     // A never-seen screen starts on Halves
     var cfg = ShortcutBindings.defaults
@@ -426,6 +426,11 @@ run("Screen layouts are remembered per setup: new setups inherit, edits stay loc
     expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .fullscreen, "current setup unchanged")
     cfg = cfg.enteringSetup(screens: [laptop])
     expectEqual(cfg.screenLayout(forDisplayID: "laptop"), .quadrants)
+
+    // Screen sizes are remembered for drawing setups to scale; unknown sizes fall back to 16:10
+    expectEqual(cfg.currentSetup?.screens.first?.drawingSize, CGSize(width: 1512, height: 982))
+    let monitorOnly = cfg.setups.first { $0.key == ScreenSetup.key(forScreenIDs: ["monitor"]) }
+    expectEqual(monitorOnly?.screens.first?.drawingSize, CGSize(width: 1600, height: 1000))
 
     // Survives a save/load round trip, and settings saved before setups existed still load
     let data = try! JSONEncoder().encode(cfg)

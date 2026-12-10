@@ -2,7 +2,7 @@ import AltSquareCore
 import AppKit
 
 /// Clean, native tabbed Settings window with:
-/// - `Screen Layouts` tab: numbered visual wireframes (`1`, `2`, `3`, `4`), click-to-set-active, and Menu Bar toggles
+/// - `Screen Layouts` tab: every remembered setup, its screens drawn with numbered zones, and a layout picker per screen
 /// - `Shortcuts & Switcher` tab: keybind recorders, Window Throw modifier, and Switcher HUD style
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
@@ -20,12 +20,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var layoutsView: NSView?
     private var shortcutsView: NSView?
 
-    private var layoutRows: [ScreenLayoutPreset: LayoutPresetRowView] = [:]
-    private var displayPickerContainer: NSView?
-    private var displayPickerControl: NSSegmentedControl?
-    private var presetColumnHeaderLabel: NSTextField?
-    private var connectedDisplays: [DisplayInfo] = []
-    private var selectedDisplayID: String?
+    private var setupListStack: NSStackView?
+    private var screenTilesStack: NSStackView?
+    private var layoutHeaderLabel: NSTextField?
+    private var setupNoteLabel: NSTextField?
+    private var layoutChoices: [ScreenLayoutPreset: NSButton] = [:]
+    private var selectedSetupKey: String?
+    private var selectedScreenID: String?
+    private var screenObserver: NSObjectProtocol?
 
     private var recorderButtons: [SnapAction: NSButton] = [:]
     private var throwModifierPopup: NSPopUpButton?
@@ -36,9 +38,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var recordingAction: SnapAction?
     private var keyMonitor: Any?
 
-    private static let windowWidth: CGFloat = 500
-    private static let layoutsHeightSingleDisplay: CGFloat = 576
-    private static let layoutsHeightMultiDisplay: CGFloat = 616
+    private static let windowWidth: CGFloat = 640
+    private static let layoutsHeight: CGFloat = 470
+    private static let setupListWidth: CGFloat = 170
+    private static let maxTileHeight: CGFloat = 120
+    private static let detailWidth: CGFloat = windowWidth - 40 - setupListWidth - 33
     private static let shortcutsHeight: CGFloat = 356
 
     init(
@@ -48,13 +52,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.shortcutStore = shortcutStore
         self.onRecordingStateChanged = onRecordingStateChanged
         super.init()
+
+        // Registered after the store's own observer, so the bindings already point at the new setup.
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.isVisible == true else { return }
+                self.selectedSetupKey = nil
+                self.refreshUI()
+            }
+        }
     }
 
     func showWindow(tab: Tab = .layouts) {
         if window == nil {
             buildWindow()
         }
-        refreshDisplays()
+        selectedSetupKey = nil
         selectTab(tab, animated: false)
         refreshUI()
         NSApplication.shared.activate()
@@ -74,7 +91,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeightSingleDisplay),
+            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeight),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -83,7 +100,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.isReleasedWhenClosed = false
         win.delegate = self
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeightSingleDisplay))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.layoutsHeight))
 
         let seg = NSSegmentedControl(
             labels: ["Screen Layouts", "Shortcuts & Switcher"],
@@ -147,82 +164,111 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func buildLayoutsTab() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        // Left: every remembered setup.
+        let setupsHeader = makeSectionHeader("SETUPS")
+        let listStack = NSStackView()
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = 2
+        setupListStack = listStack
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Pick a layout for each screen. Your choice is remembered for this combination of screens.")
-        subtitle.font = NSFont.systemFont(ofSize: 12)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.preferredMaxLayoutWidth = Self.windowWidth - 40
-        stack.addArrangedSubview(subtitle)
-        subtitle.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let sidebar = NSStackView(views: [setupsHeader, listStack])
+        sidebar.orientation = .vertical
+        sidebar.alignment = .leading
+        sidebar.spacing = 6
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        listStack.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
 
-        let pickerContainer = NSView()
-        pickerContainer.translatesAutoresizingMaskIntoConstraints = false
-        let picker = NSSegmentedControl(labels: ["Display 1"], trackingMode: .selectOne, target: self, action: #selector(displayPickerChanged(_:)))
-        picker.segmentStyle = .rounded
-        picker.segmentDistribution = .fillEqually
-        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        picker.translatesAutoresizingMaskIntoConstraints = false
-        pickerContainer.addSubview(picker)
+        // A plain view, not a separator NSBox: the box's 1pt intrinsic height would collapse the window.
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        // Right: the selected setup's screens, then the layout choices for the selected screen.
+        let tiles = NSStackView()
+        tiles.orientation = .horizontal
+        tiles.alignment = .bottom
+        tiles.spacing = 14
+        screenTilesStack = tiles
+
+        let tilesRow = NSView()
+        tilesRow.translatesAutoresizingMaskIntoConstraints = false
+        tiles.translatesAutoresizingMaskIntoConstraints = false
+        tilesRow.addSubview(tiles)
         NSLayoutConstraint.activate([
-            picker.leadingAnchor.constraint(equalTo: pickerContainer.leadingAnchor),
-            picker.trailingAnchor.constraint(equalTo: pickerContainer.trailingAnchor),
-            picker.topAnchor.constraint(equalTo: pickerContainer.topAnchor, constant: 2),
-            picker.bottomAnchor.constraint(equalTo: pickerContainer.bottomAnchor, constant: -2),
+            tiles.centerXAnchor.constraint(equalTo: tilesRow.centerXAnchor),
+            tiles.bottomAnchor.constraint(equalTo: tilesRow.bottomAnchor),
+            tilesRow.heightAnchor.constraint(equalToConstant: Self.maxTileHeight + 24),
         ])
-        displayPickerContainer = pickerContainer
-        displayPickerControl = picker
-        stack.addArrangedSubview(pickerContainer)
-        pickerContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        let columnHeaders = NSView()
-        columnHeaders.translatesAutoresizingMaskIntoConstraints = false
+        let layoutHeader = makeSectionHeader("LAYOUT")
+        layoutHeaderLabel = layoutHeader
 
-        let presetHeader = NSTextField(labelWithString: "LAYOUT")
-        presetHeader.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        presetHeader.textColor = .tertiaryLabelColor
-        presetHeader.lineBreakMode = .byTruncatingTail
-        presetHeader.translatesAutoresizingMaskIntoConstraints = false
-        presetColumnHeaderLabel = presetHeader
-
-        columnHeaders.addSubview(presetHeader)
-        NSLayoutConstraint.activate([
-            presetHeader.leadingAnchor.constraint(equalTo: columnHeaders.leadingAnchor, constant: 4),
-            presetHeader.trailingAnchor.constraint(lessThanOrEqualTo: columnHeaders.trailingAnchor, constant: -4),
-            presetHeader.topAnchor.constraint(equalTo: columnHeaders.topAnchor, constant: 4),
-            presetHeader.bottomAnchor.constraint(equalTo: columnHeaders.bottomAnchor),
-        ])
-        stack.addArrangedSubview(columnHeaders)
-        columnHeaders.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        for preset in ScreenLayoutPreset.allCases {
-            let row = LayoutPresetRowView(
-                preset: preset,
-                onActivate: { [weak self] in
-                    guard let self, let displayID = self.selectedDisplayID else { return }
-                    self.shortcutStore.setScreenLayout(preset, forDisplayID: displayID)
-                    self.refreshUI()
-                }
+        // A plain list: the picture of each layout lives only in the screen tiles above.
+        let choiceList = NSStackView()
+        choiceList.orientation = .vertical
+        choiceList.alignment = .leading
+        choiceList.spacing = 7
+        for (index, preset) in ScreenLayoutPreset.allCases.enumerated() {
+            let button = NSButton(radioButtonWithTitle: "", target: self, action: #selector(layoutChoiceClicked(_:)))
+            let title = NSMutableAttributedString(
+                string: preset.displayName,
+                attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
             )
-            row.translatesAutoresizingMaskIntoConstraints = false
-            layoutRows[preset] = row
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            title.append(NSAttributedString(
+                string: "   \(preset.ratioDescription)",
+                attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor]
+            ))
+            button.attributedTitle = title
+            button.tag = index
+            layoutChoices[preset] = button
+            choiceList.addArrangedSubview(button)
         }
+
+        let note = NSTextField(wrappingLabelWithString: "")
+        note.font = NSFont.systemFont(ofSize: 11.5)
+        note.textColor = .secondaryLabelColor
+        note.preferredMaxLayoutWidth = Self.detailWidth
+        setupNoteLabel = note
+
+        let detail = NSStackView(views: [tilesRow, layoutHeader, choiceList, note])
+        detail.orientation = .vertical
+        detail.alignment = .leading
+        detail.spacing = 10
+        detail.setCustomSpacing(16, after: tilesRow)
+        detail.setCustomSpacing(14, after: choiceList)
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        tilesRow.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true
 
         let wrapper = NSView()
         wrapper.translatesAutoresizingMaskIntoConstraints = false
-        wrapper.addSubview(stack)
+        wrapper.addSubview(sidebar)
+        wrapper.addSubview(divider)
+        wrapper.addSubview(detail)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: Self.setupListWidth),
+
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 16),
+            divider.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+
+            detail.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 16),
+            detail.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            detail.widthAnchor.constraint(equalToConstant: Self.detailWidth),
         ])
         return wrapper
+    }
+
+    private func makeSectionHeader(_ title: String) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        label.textColor = .tertiaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        return label
     }
 
     private func buildShortcutsTab() -> NSView {
@@ -414,10 +460,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         ])
 
         if let win = window {
-            let layoutsHeight = connectedDisplays.count > 1
-                ? Self.layoutsHeightMultiDisplay
-                : Self.layoutsHeightSingleDisplay
-            let targetContentHeight = (tab == .layouts) ? layoutsHeight : Self.shortcutsHeight
+            let targetContentHeight = (tab == .layouts) ? Self.layoutsHeight : Self.shortcutsHeight
             let targetFrameSize = win.frameRect(
                 forContentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: targetContentHeight)
             ).size
@@ -429,62 +472,93 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func refreshDisplays() {
-        connectedDisplays = DisplayProvider.currentDisplays()
-        if let current = selectedDisplayID, connectedDisplays.contains(where: { $0.id == current }) {
-            return
-        }
-        selectedDisplayID = connectedDisplays.first?.id
-    }
-
     // MARK: - Refresh & Shortcut Recording
+
+    /// Redraws the setups list, the selected setup's screens, and the layout choices.
+    private func refreshLayoutsTab(bindings: ShortcutBindings) {
+        let setups = bindings.setups
+        if selectedSetupKey == nil || !setups.contains(where: { $0.key == selectedSetupKey }) {
+            selectedSetupKey = bindings.currentSetupKey ?? setups.first?.key
+        }
+        let setup = setups.first { $0.key == selectedSetupKey }
+        if let setup, !setup.screens.contains(where: { $0.id == selectedScreenID }) {
+            selectedScreenID = setup.screens.first?.id
+        }
+
+        if let list = setupListStack {
+            list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for item in setups {
+                let key = item.key
+                let row = SetupListRowView(
+                    title: item.displayName,
+                    isConnected: key == bindings.currentSetupKey,
+                    isSelected: key == selectedSetupKey
+                )
+                row.onClick = { [weak self] in
+                    self?.selectedSetupKey = key
+                    self?.selectedScreenID = nil
+                    self?.refreshUI()
+                }
+                list.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+            }
+        }
+
+        // Zones are numbered continuously across the setup's screens, left to right.
+        if let tiles = screenTilesStack {
+            tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            let screens = setup?.screens ?? []
+            // One scale for every screen, so tiles keep their real relative sizes.
+            let sizes = screens.map(\.drawingSize)
+            let totalWidth = sizes.reduce(0) { $0 + $1.width }
+            let tallest = sizes.map(\.height).max() ?? 1
+            let availableWidth = Self.detailWidth - CGFloat(max(0, screens.count - 1)) * tiles.spacing
+            let scale = min(availableWidth / max(totalWidth, 1), Self.maxTileHeight / max(tallest, 1))
+            var nextNumber = 1
+            for screen in screens {
+                let isSelected = screen.id == selectedScreenID
+                let tile = ScreenTileView(
+                    screen: screen,
+                    startingZoneNumber: nextNumber,
+                    isSelected: isSelected,
+                    wireframeSize: CGSize(
+                        width: (screen.drawingSize.width * scale).rounded(),
+                        height: (screen.drawingSize.height * scale).rounded()
+                    )
+                )
+                let screenID = screen.id
+                tile.onClick = { [weak self] in
+                    self?.selectedScreenID = screenID
+                    self?.refreshUI()
+                }
+                tiles.addArrangedSubview(tile)
+                nextNumber += screen.layout.zones.count
+            }
+        }
+
+        let selectedScreen = setup?.screens.first { $0.id == selectedScreenID }
+        if let name = selectedScreen?.name, !name.isEmpty {
+            layoutHeaderLabel?.stringValue = "LAYOUT FOR \(name.uppercased())"
+        } else {
+            layoutHeaderLabel?.stringValue = "LAYOUT"
+        }
+        for (preset, button) in layoutChoices {
+            button.state = (selectedScreen?.layout == preset) ? .on : .off
+            button.isEnabled = selectedScreen != nil
+        }
+
+        if setup == nil {
+            setupNoteLabel?.stringValue = "No screens found."
+        } else if selectedSetupKey == bindings.currentSetupKey {
+            setupNoteLabel?.stringValue = "These screens are connected now. Changes apply right away."
+        } else {
+            setupNoteLabel?.stringValue = "Not connected. Changes apply the next time these screens are connected."
+        }
+    }
 
     private func refreshUI() {
         let bindings = shortcutStore.bindings
-        let allWorkspaceZones = DisplayProvider.workspaceZones(for: bindings)
-
-        // Update multi-monitor display picker with live continuous zone ranges (e.g. "Built-in (1)" | "DELL (2–3)").
-        let hasMultipleDisplays = connectedDisplays.count > 1
-        displayPickerContainer?.isHidden = !hasMultipleDisplays
-        if hasMultipleDisplays, let picker = displayPickerControl {
-            picker.segmentCount = connectedDisplays.count
-            for (idx, display) in connectedDisplays.enumerated() {
-                let range = WorkspaceZoneMap.numberRangeLabel(for: display.id, in: allWorkspaceZones)
-                let shortName = display.name.isEmpty ? "Display \(idx + 1)" : display.name
-                picker.setLabel("\(shortName) (\(range))", forSegment: idx)
-            }
-            if let selID = selectedDisplayID,
-               let selIdx = connectedDisplays.firstIndex(where: { $0.id == selID }) {
-                picker.selectedSegment = selIdx
-            } else {
-                picker.selectedSegment = 0
-                selectedDisplayID = connectedDisplays.first?.id
-            }
-        }
-
-        let currentDisplayLayout = bindings.screenLayout(forDisplayID: selectedDisplayID)
-        if hasMultipleDisplays,
-           let selID = selectedDisplayID,
-           let display = connectedDisplays.first(where: { $0.id == selID }) {
-            let name = display.name.isEmpty ? "SELECTED DISPLAY" : display.name.uppercased()
-            presetColumnHeaderLabel?.stringValue = "LAYOUT FOR \(name)"
-        } else {
-            presetColumnHeaderLabel?.stringValue = "LAYOUT"
-        }
-        let startingZoneNumber: Int
-        if let selID = selectedDisplayID,
-           let firstZone = WorkspaceZoneMap.zones(on: selID, from: allWorkspaceZones).first {
-            startingZoneNumber = firstZone.globalNumber
-        } else {
-            startingZoneNumber = 1
-        }
-
-        for preset in ScreenLayoutPreset.allCases {
-            layoutRows[preset]?.configure(
-                isActive: currentDisplayLayout == preset,
-                startingZoneNumber: startingZoneNumber
-            )
-        }
+        refreshLayoutsTab(bindings: bindings)
 
         for action in SnapAction.allCases {
             guard let button = recorderButtons[action] else { continue }
@@ -571,10 +645,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         selectTab(tab, animated: true)
     }
 
-    @objc private func displayPickerChanged(_ sender: NSSegmentedControl) {
-        let idx = sender.selectedSegment
-        guard connectedDisplays.indices.contains(idx) else { return }
-        selectedDisplayID = connectedDisplays[idx].id
+    @objc private func layoutChoiceClicked(_ sender: NSButton) {
+        let presets = ScreenLayoutPreset.allCases
+        guard presets.indices.contains(sender.tag),
+              let setupKey = selectedSetupKey,
+              let screenID = selectedScreenID
+        else { return }
+        shortcutStore.setScreenLayout(presets[sender.tag], forDisplayID: screenID, inSetupWithKey: setupKey)
         refreshUI()
     }
 
@@ -620,259 +697,5 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     @objc private func closeWindow() {
         stopRecording()
         window?.close()
-    }
-}
-
-// MARK: - Clickable Layout Preset Card Row & Numbered Wireframe Thumbnail
-
-@MainActor
-private final class LayoutPresetRowView: NSView {
-    private let onActivate: () -> Void
-
-    private let radioIndicator = RadioIndicatorView()
-    private let wireframeView: LayoutWireframeView
-    private let activeBadge = NSView()
-    private let activeBadgeLabel = NSTextField(labelWithString: "Active")
-
-    private var isActiveRow = false
-    private var isHovered = false
-    private var trackingArea: NSTrackingArea?
-
-    init(
-        preset: ScreenLayoutPreset,
-        onActivate: @escaping () -> Void
-    ) {
-        self.onActivate = onActivate
-        self.wireframeView = LayoutWireframeView(preset: preset)
-        super.init(frame: .zero)
-
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.borderWidth = 1
-
-        radioIndicator.translatesAutoresizingMaskIntoConstraints = false
-        wireframeView.translatesAutoresizingMaskIntoConstraints = false
-
-        let nameLabel = NSTextField(labelWithString: preset.displayName)
-        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        nameLabel.lineBreakMode = .byTruncatingTail
-
-        let ratioLabel = NSTextField(labelWithString: preset.ratioDescription)
-        ratioLabel.font = NSFont.systemFont(ofSize: 11)
-        ratioLabel.textColor = .secondaryLabelColor
-        ratioLabel.lineBreakMode = .byTruncatingTail
-
-        let textStack = NSStackView(views: [nameLabel, ratioLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 2
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-
-        activeBadge.wantsLayer = true
-        activeBadge.layer?.cornerRadius = 9
-        activeBadge.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.2).cgColor
-        activeBadge.translatesAutoresizingMaskIntoConstraints = false
-
-        activeBadgeLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        activeBadgeLabel.textColor = .controlAccentColor
-        activeBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        activeBadge.addSubview(activeBadgeLabel)
-        NSLayoutConstraint.activate([
-            activeBadgeLabel.leadingAnchor.constraint(equalTo: activeBadge.leadingAnchor, constant: 8),
-            activeBadgeLabel.trailingAnchor.constraint(equalTo: activeBadge.trailingAnchor, constant: -8),
-            activeBadgeLabel.topAnchor.constraint(equalTo: activeBadge.topAnchor, constant: 3),
-            activeBadgeLabel.bottomAnchor.constraint(equalTo: activeBadge.bottomAnchor, constant: -3),
-        ])
-
-        addSubview(radioIndicator)
-        addSubview(wireframeView)
-        addSubview(textStack)
-        addSubview(activeBadge)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 56),
-
-            radioIndicator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            radioIndicator.centerYAnchor.constraint(equalTo: centerYAnchor),
-            radioIndicator.widthAnchor.constraint(equalToConstant: 16),
-            radioIndicator.heightAnchor.constraint(equalToConstant: 16),
-
-            wireframeView.leadingAnchor.constraint(equalTo: radioIndicator.trailingAnchor, constant: 10),
-            wireframeView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            wireframeView.widthAnchor.constraint(equalToConstant: 60),
-            wireframeView.heightAnchor.constraint(equalToConstant: 36),
-
-            textStack.leadingAnchor.constraint(equalTo: wireframeView.trailingAnchor, constant: 12),
-            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: activeBadge.leadingAnchor, constant: -10),
-
-            activeBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            activeBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateCardAppearance()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        updateCardAppearance()
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onActivate()
-    }
-
-    func configure(isActive: Bool, startingZoneNumber: Int) {
-        isActiveRow = isActive
-        activeBadge.isHidden = !isActive
-        radioIndicator.isSelected = isActive
-        wireframeView.configure(isActive: isActive, startingZoneNumber: startingZoneNumber)
-        updateCardAppearance()
-    }
-
-    private func updateCardAppearance() {
-        if isActiveRow {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.65).cgColor
-        } else if isHovered {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.075).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
-        } else {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
-        }
-    }
-
-}
-
-/// Crisp circular radio button indicator signaling which layout is the active default for the selected display.
-@MainActor
-private final class RadioIndicatorView: NSView {
-    var isSelected: Bool = false {
-        didSet {
-            if oldValue != isSelected {
-                needsDisplay = true
-            }
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let circleRect = bounds.insetBy(dx: 1, dy: 1)
-        let outer = NSBezierPath(ovalIn: circleRect)
-        if isSelected {
-            NSColor.controlAccentColor.setFill()
-            outer.fill()
-            let dotRect = bounds.insetBy(dx: 5, dy: 5)
-            NSColor.white.setFill()
-            NSBezierPath(ovalIn: dotRect).fill()
-        } else {
-            NSColor.tertiaryLabelColor.withAlphaComponent(0.75).setStroke()
-            outer.lineWidth = 1.4
-            outer.stroke()
-        }
-    }
-}
-
-/// Draws a crisp miniature wireframe with numbered zones (`1`, `2`, `3`, `4`).
-@MainActor
-private final class LayoutWireframeView: NSView {
-    private let preset: ScreenLayoutPreset
-    private var isActive = false
-    private var startingZoneNumber = 1
-
-    init(preset: ScreenLayoutPreset) {
-        self.preset = preset
-        super.init(frame: .zero)
-        wantsLayer = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    func configure(isActive active: Bool, startingZoneNumber start: Int) {
-        guard isActive != active || startingZoneNumber != start else { return }
-        isActive = active
-        startingZoneNumber = start
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-
-        let outerRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let outerPath = NSBezierPath(roundedRect: outerRect, xRadius: 5, yRadius: 5)
-        NSColor.labelColor.withAlphaComponent(0.06).setFill()
-        outerPath.fill()
-
-        let inner = outerRect.insetBy(dx: 2.5, dy: 2.5)
-        let fillColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.28)
-            : NSColor.labelColor.withAlphaComponent(0.10)
-        let strokeColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.85)
-            : NSColor.secondaryLabelColor.withAlphaComponent(0.45)
-        let numColor = isActive
-            ? NSColor.controlAccentColor
-            : NSColor.secondaryLabelColor
-
-        let font = NSFont.systemFont(ofSize: preset.zones.count >= 4 ? 8.5 : 9.5, weight: .semibold)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: numColor,
-        ]
-
-        for zone in preset.zones {
-            let x = inner.minX + zone.x * inner.width
-            let y = inner.minY + (1.0 - zone.y - zone.height) * inner.height
-            let w = zone.width * inner.width
-            let h = zone.height * inner.height
-            let rect = NSRect(x: x, y: y, width: w, height: h).insetBy(dx: 1.25, dy: 1.25)
-
-            let path = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
-            fillColor.setFill()
-            path.fill()
-            strokeColor.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-
-            let text = NSString(string: "\(startingZoneNumber + zone.index)")
-            let size = text.size(withAttributes: attrs)
-            let drawPoint = NSPoint(
-                x: rect.midX - size.width / 2,
-                y: rect.midY - size.height / 2
-            )
-            text.draw(at: drawPoint, withAttributes: attrs)
-        }
     }
 }

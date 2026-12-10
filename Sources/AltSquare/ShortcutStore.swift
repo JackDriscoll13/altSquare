@@ -75,9 +75,17 @@ final class ShortcutStore {
         save()
     }
 
+    /// Changes a screen's layout in any remembered setup, connected or not.
+    func setScreenLayout(_ layout: ScreenLayoutPreset, forDisplayID displayID: String, inSetupWithKey key: String) {
+        bindings = bindings.settingScreenLayout(layout, forDisplayID: displayID, inSetupWithKey: key)
+        save()
+    }
+
     /// Points the bindings at the setup matching the connected screens, creating it the first time it is seen.
     func syncCurrentSetup() {
-        let screens = DisplayProvider.currentDisplays().map { (id: $0.id, name: $0.name) }
+        let screens = DisplayProvider.currentDisplays().map {
+            ConnectedScreen(id: $0.id, name: $0.name, size: $0.frame.size)
+        }
         guard !screens.isEmpty else { return }
         let updated = bindings.enteringSetup(screens: screens)
         guard updated != bindings else { return }
