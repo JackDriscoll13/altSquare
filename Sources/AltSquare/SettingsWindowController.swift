@@ -22,6 +22,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private var setupListStack: NSStackView?
     private var screenTilesStack: NSStackView?
+    private var setupRows: [(key: String, row: SetupListRowView)] = []
+    private var renderedSetup: ScreenSetup?
     private var selectedSetupKey: String?
     private var screenObserver: NSObjectProtocol?
 
@@ -446,27 +448,36 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         let setup = setups.first { $0.key == selectedSetupKey }
 
+        // Rows are rebuilt only when the set of setups changes; a click just restyles them in place.
         if let list = setupListStack {
-            list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            for item in setups {
-                let key = item.key
-                let row = SetupListRowView()
-                row.configure(
-                    title: item.displayName,
-                    isConnected: key == bindings.currentSetupKey,
-                    isSelected: key == selectedSetupKey
-                )
-                row.onClick = { [weak self] in
-                    self?.selectedSetupKey = key
-                    self?.refreshUI()
+            if setupRows.map(\.key) != setups.map(\.key) {
+                list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                setupRows = setups.map { item in
+                    let key = item.key
+                    let row = SetupListRowView()
+                    row.onClick = { [weak self] in
+                        guard let self, self.selectedSetupKey != key else { return }
+                        self.selectedSetupKey = key
+                        self.refreshLayoutsTab(bindings: self.shortcutStore.bindings)
+                    }
+                    list.addArrangedSubview(row)
+                    row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+                    return (key: key, row: row)
                 }
-                list.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+            }
+            for (item, entry) in zip(setups, setupRows) {
+                entry.row.configure(
+                    title: item.displayName,
+                    isConnected: item.key == bindings.currentSetupKey,
+                    isSelected: item.key == selectedSetupKey
+                )
             }
         }
 
         // Zones are numbered continuously across the setup's screens, left to right.
-        if let tiles = screenTilesStack {
+        // The screen outlines are rebuilt only when the setup being shown actually changed.
+        if let tiles = screenTilesStack, setup != renderedSetup {
+            renderedSetup = setup
             tiles.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let screens = setup?.screens ?? []
             // One scale for every screen, so tiles keep their real relative sizes. Narrow screens still
