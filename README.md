@@ -62,6 +62,8 @@ Right-click a setup in the list (or double-click its name) to rename it, for exa
 
 Snap shortcuts, the Window Throw modifier, and the Switcher HUD style (**Horizontal Thumbnails**, **Vertical + Preview**, or **Compact List**) can be changed in **Settings… → Shortcuts & Switcher**.
 
+**Zone shortcuts** is off by default. Turn it on to enable and edit the previous/next zone shortcuts below. Turning it off keeps your assignments and leaves dragging and arrow keys inside the switcher unchanged.
+
 | Action | Default Shortcut | Mouse / Drag |
 | --- | --- | --- |
 | Window Switcher (MRU HUD + Live Preview) | `Opt + Tab` (`1–9` Zones across displays, `←`/`→`, `F` Full, `S` Slot Stack, `Esc` cancel) | Hover to select, click `1–9` zone pills, `×`/`−` to close/minimize |

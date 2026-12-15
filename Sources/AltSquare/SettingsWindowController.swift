@@ -33,6 +33,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var screenObserver: NSObjectProtocol?
 
     private var recorderButtons: [SnapAction: NSButton] = [:]
+    private let zoneSwitch = NSSwitch()
+    private var zoneRows: [NSView] = []
     private var throwModifierPopup: NSPopUpButton?
     private var switcherLayoutPopup: NSPopUpButton?
     private var hintLabel: NSTextField?
@@ -317,29 +319,32 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let snapCard = makeGroupedCard(title: "Keyboard Shortcuts") { cardStack in
-            for action in SnapAction.allCases {
-                let row = makeShortcutRow(for: action)
-                cardStack.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
-            }
-        }
-        stack.addArrangedSubview(snapCard)
-        snapCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        zoneSwitch.target = self
+        zoneSwitch.action = #selector(zoneShortcutsChanged(_:))
+        zoneSwitch.setAccessibilityLabel("Zone shortcuts")
+        zoneSwitch.toolTip = "Move the active window to the previous or next zone."
+        zoneRows = [makeShortcutRow(for: .leftHalf), makeShortcutRow(for: .rightHalf)]
+        let snapCard = makeGroupedCard(title: "Window snapping", rows: [
+            makeThrowModifierRow(),
+            makeShortcutRow(for: .fullscreen),
+            makeRow("Zone shortcuts", control: zoneSwitch),
+        ] + zoneRows)
 
-        let prefsCard = makeGroupedCard(title: "Mouse & Switcher") { cardStack in
-            let throwRow = makeThrowModifierRow()
-            cardStack.addArrangedSubview(throwRow)
-            throwRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
+        let trigger = NSTextField(labelWithString: "⌥ Tab")
+        trigger.textColor = .secondaryLabelColor
+        let switcherCard = makeGroupedCard(title: "Window switcher", rows: [
+            makeRow("Open switcher", control: trigger),
+            makeSwitcherLayoutRow(),
+        ])
+        let columns = NSStackView(views: [snapCard, switcherCard])
+        columns.orientation = .horizontal
+        columns.alignment = .top
+        columns.distribution = .fillEqually
+        columns.spacing = 20
+        stack.addArrangedSubview(columns)
+        columns.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-            let layoutRow = makeSwitcherLayoutRow()
-            cardStack.addArrangedSubview(layoutRow)
-            layoutRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
-        }
-        stack.addArrangedSubview(prefsCard)
-        prefsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        let hint = NSTextField(wrappingLabelWithString: "Click any shortcut, then press a new modifier + key combo (Delete to clear, Esc to cancel).")
+        let hint = NSTextField(wrappingLabelWithString: "")
         hint.font = NSFont.systemFont(ofSize: 11.5)
         hint.textColor = .secondaryLabelColor
         hint.preferredMaxLayoutWidth = Self.windowWidth - 40
@@ -358,17 +363,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return wrapper
     }
 
-    private func makeGroupedCard(title: String, populate: (NSStackView) -> Void) -> NSView {
+    private func makeGroupedCard(title: String, rows: [NSView]) -> NSView {
         let outer = NSStackView()
         outer.orientation = .vertical
         outer.alignment = .leading
         outer.spacing = 6
         outer.translatesAutoresizingMaskIntoConstraints = false
 
-        let header = NSTextField(labelWithString: title.uppercased())
-        header.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        header.textColor = .tertiaryLabelColor
-        outer.addArrangedSubview(header)
+        outer.addArrangedSubview(makeSectionHeader(title.uppercased()))
 
         let card = NSView()
         card.wantsLayer = true
@@ -383,7 +385,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         inner.alignment = .leading
         inner.spacing = 10
         inner.translatesAutoresizingMaskIntoConstraints = false
-        populate(inner)
+        for row in rows {
+            inner.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: inner.widthAnchor).isActive = true
+        }
 
         card.addSubview(inner)
         NSLayoutConstraint.activate([
@@ -398,47 +403,38 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return outer
     }
 
-    private func makeShortcutRow(for action: SnapAction) -> NSView {
+    private func makeRow(_ title: String, control: NSView) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.distribution = .fill
         row.spacing = 12
-
-        let labelText: String
-        switch action {
-        case .leftHalf: labelText = "Left / Previous Zone"
-        case .rightHalf: labelText = "Right / Next Zone"
-        case .fullscreen: labelText = "Fullscreen"
-        }
-
-        let label = NSTextField(labelWithString: labelText)
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let button = NSButton(title: "", target: self, action: #selector(recorderButtonClicked(_:)))
-        button.bezelStyle = .rounded
-        button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
-        button.widthAnchor.constraint(equalToConstant: 140).isActive = true
-
-        recorderButtons[action] = button
-
         row.addArrangedSubview(label)
-        row.addArrangedSubview(button)
+        row.addArrangedSubview(control)
         return row
     }
 
+    private func makeShortcutRow(for action: SnapAction) -> NSView {
+        let labelText: String
+        switch action {
+        case .leftHalf: labelText = "Previous zone"
+        case .rightHalf: labelText = "Next zone"
+        case .fullscreen: labelText = "Fullscreen"
+        }
+
+        let button = NSButton(title: "", target: self, action: #selector(recorderButtonClicked(_:)))
+        button.bezelStyle = .rounded
+        button.setAccessibilityLabel(labelText)
+        button.toolTip = "Click to change this shortcut."
+        button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
+
+        recorderButtons[action] = button
+        return makeRow(labelText, control: button)
+    }
+
     private func makeThrowModifierRow() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.distribution = .fill
-        row.spacing = 12
-
-        let label = NSTextField(labelWithString: "Window Throw (+ Drag)")
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         for preset in ThrowModifierPreset.allCases {
             popup.addItem(withTitle: preset.displayName)
@@ -449,22 +445,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         popup.widthAnchor.constraint(equalToConstant: 170).isActive = true
         throwModifierPopup = popup
 
-        row.addArrangedSubview(label)
-        row.addArrangedSubview(popup)
-        return row
+        return makeRow("Hold while dragging", control: popup)
     }
 
     private func makeSwitcherLayoutRow() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.distribution = .fill
-        row.spacing = 12
-
-        let label = NSTextField(labelWithString: "Switcher HUD Style")
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         for layout in SwitcherLayout.allCases {
             popup.addItem(withTitle: layout.displayName)
@@ -472,12 +456,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         popup.target = self
         popup.action = #selector(switcherLayoutChanged(_:))
-        popup.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        popup.widthAnchor.constraint(equalToConstant: 200).isActive = true
         switcherLayoutPopup = popup
 
-        row.addArrangedSubview(label)
-        row.addArrangedSubview(popup)
-        return row
+        return makeRow("Style", control: popup)
     }
 
     private func selectTab(_ tab: Tab, animated: Bool) {
@@ -717,6 +699,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let bindings = shortcutStore.bindings
         refreshLayoutsTab(bindings: bindings)
 
+        zoneSwitch.state = bindings.zoneShortcutsEnabled ? .on : .off
+        for row in zoneRows { row.isHidden = !bindings.zoneShortcutsEnabled }
+
         for action in SnapAction.allCases {
             guard let button = recorderButtons[action] else { continue }
             if recordingAction == action {
@@ -762,7 +747,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if wasRecording {
             onRecordingStateChanged(false)
         }
-        hintLabel?.stringValue = "Click any shortcut, then press a new modifier + key combo (Delete to clear, Esc to cancel)."
+        hintLabel?.stringValue = ""
         refreshUI()
     }
 
@@ -813,6 +798,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         } else {
             startRecording(for: action)
         }
+    }
+
+    @objc private func zoneShortcutsChanged(_ sender: NSSwitch) {
+        shortcutStore.setZoneShortcutsEnabled(sender.state == .on)
+        stopRecording()
     }
 
     @objc private func throwModifierChanged(_ sender: NSPopUpButton) {

@@ -233,6 +233,7 @@ public struct ScreenSetup: Codable, Equatable, Sendable, Hashable {
 /// Complete persisted shortcut, switcher, and screen layout configuration for altSquare.
 public struct ShortcutBindings: Codable, Equatable, Sendable {
     public var snapShortcuts: [SnapAction: KeyShortcut]
+    public var zoneShortcutsEnabled = false
     public var throwModifier: ThrowModifierPreset
     public var switcherLayout: SwitcherLayout
     /// Every combination of screens seen so far, in the order first seen.
@@ -271,6 +272,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case snapShortcuts
+        case zoneShortcutsEnabled
         case throwModifier
         case switcherLayout
         case setups
@@ -283,6 +285,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         snapShortcuts = try container.decode([SnapAction: KeyShortcut].self, forKey: .snapShortcuts)
+        zoneShortcutsEnabled = try container.decodeIfPresent(Bool.self, forKey: .zoneShortcutsEnabled) ?? false
         throwModifier = try container.decode(ThrowModifierPreset.self, forKey: .throwModifier)
         switcherLayout = try container.decodeIfPresent(SwitcherLayout.self, forKey: .switcherLayout) ?? .horizontalThumbnails
         setups = try container.decodeIfPresent([ScreenSetup].self, forKey: .setups) ?? []
@@ -542,6 +545,7 @@ public struct ShortcutBindings: Codable, Equatable, Sendable {
 
     public func action(matching keyCode: UInt16, modifiers: ModifierFlags) -> SnapAction? {
         for action in SnapAction.allCases {
+            if !zoneShortcutsEnabled && (action == .leftHalf || action == .rightHalf) { continue }
             if let shortcut = snapShortcuts[action], shortcut.matches(keyCode: keyCode, modifiers: modifiers) {
                 return action
             }

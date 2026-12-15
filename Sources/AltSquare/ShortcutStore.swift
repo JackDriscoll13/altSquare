@@ -60,6 +60,11 @@ final class ShortcutStore {
         save()
     }
 
+    func setZoneShortcutsEnabled(_ enabled: Bool) {
+        bindings.zoneShortcutsEnabled = enabled
+        save()
+    }
+
     func setThrowModifier(_ preset: ThrowModifierPreset) {
         bindings.throwModifier = preset
         save()

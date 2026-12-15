@@ -104,6 +104,24 @@ run("ThrowGesture classifies left, right, up, dead zone, and downward cancel in 
     expectEqual(ThrowGesture.action(from: origin, to: CGPoint(x: 2005, y: -40)), nil, "drag down cancels")
 }
 
+run("Zone shortcuts are opt-in and keep their bindings while disabled") {
+    var bindings = ShortcutBindings.defaults
+    let modifiers: ModifierFlags = [.command, .option]
+    expectEqual(bindings.action(matching: KeyShortcut.leftArrowKeyCode, modifiers: modifiers), nil)
+    expectEqual(bindings.action(matching: KeyShortcut.rightArrowKeyCode, modifiers: modifiers), nil)
+    bindings.zoneShortcutsEnabled = true
+    let data = try! JSONEncoder().encode(bindings)
+    bindings = try! JSONDecoder().decode(ShortcutBindings.self, from: data)
+    expectEqual(bindings.action(matching: KeyShortcut.leftArrowKeyCode, modifiers: modifiers), .leftHalf)
+    expectEqual(bindings.action(matching: KeyShortcut.rightArrowKeyCode, modifiers: modifiers), .rightHalf)
+    let custom = KeyShortcut(keyCode: 12, modifiers: [.control])
+    bindings = bindings.updating(shortcut: custom, for: .leftHalf)
+    bindings.zoneShortcutsEnabled = false
+    expectEqual(bindings.action(matching: 12, modifiers: [.control]), nil)
+    bindings.zoneShortcutsEnabled = true
+    expectEqual(bindings.action(matching: 12, modifiers: [.control]), .leftHalf)
+}
+
 run("ShortcutBindings defaults use Cmd+Opt, support Keypad Enter, resolve conflicts, and round-trip JSON") {
     let defaults = ShortcutBindings.defaults
     expectEqual(defaults.throwModifier, .commandOption)
